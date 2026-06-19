@@ -1,0 +1,28 @@
+# Large local data (keep on disk, not in git)
+CHIAYI/
+databases/
+logs/
+*.mkv
+*.mp4
+*.mbtiles
+*.pkl
+
+# Python / tooling
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.kilo/
+*.egg-info/
+.venv/
+venv/
+
+# Runtime / scratch
+uav_gnss_denied.log
+scratch/
+nmea_output/
+
+# OS / editor
+.DS_Store
+*.swp
+.idea/
+.vscode/

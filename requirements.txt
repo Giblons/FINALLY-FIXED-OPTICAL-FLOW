@@ -1,0 +1,33 @@
+# UAV GNSS-Denied Navigation System — Python Dependencies
+#
+# Install with:  pip install -r requirements.txt
+#
+# Phase 0 (offline converter) — required on PC only:
+#   opencv-python
+#   numpy
+#
+# Phase 1 (runtime on SBC):
+#   All packages below
+#
+# Optional deep-learning backend (SuperPoint + LightGlue):
+#   torch torchvision  (install separately per platform)
+#   lightglue          (pip install lightglue)
+
+# ── Core vision ──────────────────────────────────────────────────────────────
+opencv-python>=4.9.0
+numpy>=1.24.0
+
+# ── Serial / MAVLink ─────────────────────────────────────────────────────────
+pyserial>=3.5
+pymavlink>=2.4.40
+
+# ── Camera (MIPI CSI on Radxa/RPi) ─────────────────────────────────────────
+# picamera2>=0.3.19   # Uncomment on SBC with picamera2 support
+
+# ── Optional: deep learning feature matching ─────────────────────────────────
+# torch>=2.2.0        # Install via https://pytorch.org/get-started/locally/
+# torchvision>=0.17.0
+# lightglue>=0.1.0    # pip install lightglue
+
+# ── Testing ──────────────────────────────────────────────────────────────────
+pytest>=8.0.0

@@ -1,0 +1,8 @@
+requests
+mercantile
+osmnx
+geopandas
+shapely
+opencv-python
+numpy
+tqdm

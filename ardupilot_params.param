@@ -1,0 +1,77 @@
+# ardupilot_params.param
+# ArduPilot Parameter File — UAV GNSS-Denied Navigation (Vision GPS Injection)
+#
+# Load this file via Mission Planner: Full Parameter List → Load from file
+# or via MAVProxy: param load ardupilot_params.param
+#
+# ─────────────────────────────────────────────────────────────────────────────
+# SECTION 1: GPS Configuration
+# Configure the second GPS port to accept NMEA injection from the SBC.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Primary GPS type (retain hardware GPS for pre-flight / cross-reference)
+GPS_TYPE,1          # 1=AUTO (let ArduPilot detect hardware GPS)
+
+# Secondary GPS — NMEA serial input (vision-injected)
+GPS_TYPE2,5         # 5=NMEA (parse NMEA sentences from UART)
+
+# GPS auto-switch: use best available GPS
+GPS_AUTO_SWITCH,1   # 1=Use best GPS
+
+# GPS blending (optional, for smooth transition)
+GPS_BLEND_MASK,5    # Blend based on horizontal accuracy + speed accuracy
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SECTION 2: Serial Port for NMEA Injection
+# Map the SBC UART output → ArduPilot SERIAL port
+# Adjust SERIALX_PROTOCOL and baud to match your wiring.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Serial2 (TELEM2 on Pixhawk) receives NMEA from SBC
+SERIAL2_PROTOCOL,5  # 5=GPS
+SERIAL2_BAUD,115    # 115200 baud (matches config.py nmea_baud)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SECTION 3: EKF (Extended Kalman Filter) Tuning
+# Loosen GPS noise parameters so the EKF accepts injected NMEA positions
+# that may have ~2–5 m error (typical for vision-based matching).
+# ─────────────────────────────────────────────────────────────────────────────
+
+# EKF3 noise — horizontal position innovation gate
+EK3_GPS_CHECK,0     # Disable GPS cross-check (vision GPS may differ from primary)
+EK3_SRC1_POSXY,3    # Source 1 XY: GPS (will use GPS2 when primary unavailable)
+EK3_SRC1_POSZ,1     # Source 1 Z: Barometer (altitude)
+EK3_SRC1_YAW,1      # Source 1 Yaw: Compass
+
+# GPS horizontal accuracy requirement (metres)
+# Set to 5.0 to accept injected NMEA with some positioning error
+EK3_GPS_VACC_MAX,5.0
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SECTION 4: GNSS Failsafe Configuration
+# Prevent premature RTL when primary GPS is jammed.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# GPS failsafe: do not trigger if secondary GPS (vision) is active
+FS_GPS_ENABLE,0     # Disable GPS failsafe (vision GPS keeps EKF healthy)
+
+# Battery and RC failsafes remain active (do NOT disable these):
+# FS_BATT_ENABLE, FS_THR_ENABLE  ← leave at defaults
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SECTION 5: MAVLink Output (for AttitudeReader)
+# The SBC reads ATTITUDE messages from SERIAL1 (or TELEM1).
+# ─────────────────────────────────────────────────────────────────────────────
+
+SERIAL1_PROTOCOL,2  # 2=MAVLink2
+SERIAL1_BAUD,57     # 57600 baud (matches config.py mavlink_baud)
+
+# Stream ATTITUDE at 10 Hz for real-time pitch/roll compensation
+SR1_ATTITUDE,10     # 10 Hz ATTITUDE stream
+
+# ─────────────────────────────────────────────────────────────────────────────
+# END OF PARAM FILE
+# Reload parameters after wiring and test with:
+#   MAVProxy> param show GPS_TYPE2
+#   MAVProxy> param show SERIAL2_PROTOCOL
+# ─────────────────────────────────────────────────────────────────────────────
