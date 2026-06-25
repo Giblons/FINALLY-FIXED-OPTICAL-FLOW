@@ -62,6 +62,13 @@ from vision_pipeline.pipeline import (
     matcher_process_worker, SHARED_BUFFER_SIZE,
 )
 from tools.live_map import generate_postflight_map
+from tools.benchmark_report import (
+    RunSummary,
+    summary_from_errors,
+    generate_benchmark_report,
+    append_summary_row,
+)
+import config as app_config
 
 logger = logging.getLogger(__name__)
 
@@ -297,16 +304,104 @@ def parse_args() -> argparse.Namespace:
                    help="UDP destination port for JSON telemetry broadcast (default: 13131)")
     p.add_argument("--no-udp", action="store_true",
                    help="Disable UDP telemetry broadcast")
+    p.add_argument("--fov", type=float, default=None,
+                   help="Horizontal camera FOV in degrees (default: PW313 65°)")
+    p.add_argument("--sweep-fov", default=None, metavar="START:END:STEP",
+                   help="Sweep FOV range, e.g. 55:75:5")
+    p.add_argument("--benchmark", action="store_true",
+                   help="Run FOV × (VO/TM) benchmark matrix; writes comparison HTML")
+    p.add_argument("--benchmark-html", default=None,
+                   help="Output path for benchmark comparison HTML")
+    p.add_argument("-dtm", "--disable-terrain-matching", action="store_true",
+                   dest="disable_terrain_matching",
+                   help="Disable terrain matching (VO / optical flow only)")
     return p.parse_args()
 
 
-def _resolve_out_path(args: argparse.Namespace) -> str:
-    """Resolve CSV output path."""
-    if args.out:
+def get_bbox_from_mbtiles(db_path: str) -> Optional[BoundingBox]:
+    """Alias for mbtiles metadata bounds lookup."""
+    return _flight_bbox_from_db(db_path)
+
+
+def _parse_fov_sweep(spec: str) -> list[float]:
+    parts = spec.split(":")
+    if len(parts) != 3:
+        raise ValueError("--sweep-fov must be START:END:STEP (e.g. 55:75:5)")
+    start, end, step = (float(p) for p in parts)
+    if step <= 0:
+        raise ValueError("--sweep-fov step must be positive")
+    if end < start:
+        raise ValueError("--sweep-fov END must be >= START")
+    fovs: list[float] = []
+    f = start
+    while f <= end + 1e-6:
+        fovs.append(round(f, 4))
+        f += step
+    if not fovs:
+        raise ValueError("--sweep-fov produced no FOV values")
+    return fovs
+
+
+def _apply_sweep_fov_args(args: argparse.Namespace) -> None:
+    if args.sweep_fov and args.fov is not None:
+        raise ValueError("Use only one of --fov or --sweep-fov")
+    if args.sweep_fov:
+        _parse_fov_sweep(args.sweep_fov)
+
+
+def _resolve_fovs_to_run(args: argparse.Namespace) -> list[float]:
+    if args.sweep_fov:
+        return _parse_fov_sweep(args.sweep_fov)
+    if args.fov is not None:
+        return [args.fov]
+    return [app_config.DEFAULT_CAMERA_FOV_DEG]
+
+
+def _resolve_out_path(
+    args: argparse.Namespace,
+    fov_deg: float,
+    *,
+    benchmark_ts: Optional[str] = None,
+    mode: Optional[str] = None,
+    session_ts: Optional[str] = None,
+    disable_terrain_matching: bool = False,
+) -> str:
+    """Resolve CSV path. FOV runs use logs/benchmark_<ts>_fov<N>_vo.csv."""
+    if args.out and benchmark_ts is None and session_ts is None:
         return args.out
     os.makedirs("logs", exist_ok=True)
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    ts = benchmark_ts or session_ts or datetime.now().strftime("%Y%m%d_%H%M%S")
+    fov_i = int(round(fov_deg))
+    if mode is None:
+        mode = "vo" if disable_terrain_matching else "tm"
+    use_benchmark_name = (
+        benchmark_ts is not None
+        or args.fov is not None
+        or args.sweep_fov is not None
+        or args.benchmark
+    )
+    if use_benchmark_name:
+        return f"logs/benchmark_{ts}_fov{fov_i}_{mode}.csv"
     return f"logs/flight_{ts}.csv"
+
+
+def _log_fov_sweep_winner(results: list[RunSummary]) -> None:
+    vo_results = [r for r in results if not r.terrain_matching]
+    if len(vo_results) < 2 or len({r.fov_deg for r in vo_results}) < 2:
+        return
+    ranked = sorted(vo_results, key=lambda r: r.mean_err_m)
+    logger.info("FOV SWEEP RESULTS (VO only, lower mean ERR is better)")
+    for i, r in enumerate(ranked, 1):
+        marker = " ← BEST" if i == 1 else ""
+        logger.info(
+            "  #%d  FOV %.0f°  mean=%.2f m  max=%.2f m  RMSE=%.2f m  within 50m=%.1f%%%s",
+            i, r.fov_deg, r.mean_err_m, r.max_err_m, r.rmse_m, r.pct_within_50m, marker,
+        )
+    best = ranked[0]
+    logger.info(
+        "Recommended horizontal FOV: %.0f° (mean err %.2f m)",
+        best.fov_deg, best.mean_err_m,
+    )
 
 
 def _detect_source_type(source: str) -> str:
@@ -419,9 +514,20 @@ def _init_csv_writer(csv_path: str):
     return fh, writer
 
 
-def run_pipeline(args: argparse.Namespace) -> None:
+def run_pipeline(
+    args: argparse.Namespace,
+    *,
+    fov_deg: Optional[float] = None,
+    disable_terrain_matching: bool = False,
+    csv_path_override: Optional[str] = None,
+    session_ts: Optional[str] = None,
+) -> Optional[RunSummary]:
     """Execute the unified navigation pipeline."""
     cfg = CONFIG
+    active_fov = fov_deg if fov_deg is not None else cfg.camera_fov_deg
+    app_config.current_fov = active_fov
+    cfg.camera_fov_deg = active_fov
+    fov_tag = f"[{active_fov:g}° FOV] "
 
     # ── Phase 1: Initialize all I/O sources ──────────────────────────────
     source_type = _detect_source_type(args.source)
@@ -441,6 +547,19 @@ def run_pipeline(args: argparse.Namespace) -> None:
     if not frame_src.start():
         logger.error("Failed to start video streamer.")
         sys.exit(1)
+
+    focal_px = app_config.horizontal_focal_length_px(frame_src.width)
+    tm_label = "OFF (-dtm)" if disable_terrain_matching else "ON"
+    logger.info("%s--- Starting Pipeline Run ---", fov_tag)
+    logger.info(
+        "%sResolution: %dx%d | focal: %.1f px | TM: %s",
+        fov_tag, frame_src.width, frame_src.height, focal_px, tm_label,
+    )
+    if disable_terrain_matching:
+        logger.warning(
+            "%sTerrain matching DISABLED — optical flow / dead reckoning only.",
+            fov_tag,
+        )
 
     # TelemetrySource
     telem_src = None
@@ -463,7 +582,12 @@ def run_pipeline(args: argparse.Namespace) -> None:
             )
 
     # CSV output
-    csv_path = _resolve_out_path(args)
+    csv_path = csv_path_override or _resolve_out_path(
+        args,
+        active_fov,
+        session_ts=session_ts,
+        disable_terrain_matching=disable_terrain_matching,
+    )
     csv_fh, csv_writer = _init_csv_writer(csv_path)
 
     # NMEA injector
@@ -478,11 +602,11 @@ def run_pipeline(args: argparse.Namespace) -> None:
         udp_broadcaster = UdpTelemetryBroadcaster(ip=args.udp_ip, port=args.udp_port)
         udp_broadcaster.start()
 
-    # Vision pipeline components
+    # Vision pipeline components (FOV comes from app_config.current_fov set above)
     camera_model = UAVCameraModel(
-        fov_deg=cfg.camera_fov_deg,
         image_w=frame_src.width, image_h=frame_src.height)
-    vo = VisualOdometry(camera_fov_deg=cfg.camera_fov_deg)
+    camera_model.refresh_intrinsics()
+    vo = VisualOdometry(camera_fov_deg=active_fov)
     vo.reset_position(seed_lat, seed_lon)
     depth_est = DepthEstimator(use_fp16=True)
     depth_est.load()
@@ -503,28 +627,36 @@ def run_pipeline(args: argparse.Namespace) -> None:
     # Flight area constraint — mbtiles coverage or config bbox (never SRT waypoints)
     db_bbox = _flight_bbox_from_db(args.db)
     flight_bbox = db_bbox or cfg.flight_test_bbox
+    if flight_bbox.contains(seed_lat, seed_lon):
+        logger.info("flight_bbox VALIDATED: covers seed (%.6f, %.6f)", seed_lat, seed_lon)
     logger.info(
-        "Flight BBOX: N=%.6f, S=%.6f, E=%.6f, W=%.6f (%s)",
-        flight_bbox.north, flight_bbox.south, flight_bbox.east, flight_bbox.west,
-        "mbtiles metadata" if db_bbox else "config",
+        "%sActive Bounds -> N:%.4f, S:%.4f, E:%.4f, W:%.4f",
+        fov_tag, flight_bbox.north, flight_bbox.south, flight_bbox.east, flight_bbox.west,
     )
-    logger.info("Map matching enabled for frames with rel_alt >= %.1f m", args.match_alt_min)
+    if disable_terrain_matching:
+        logger.info("Map matching disabled (-dtm)")
+    else:
+        logger.info("Map matching enabled for frames with rel_alt >= %.1f m", args.match_alt_min)
 
-    # Background matcher process
-    matcher_proc = multiprocessing.Process(
-        target=matcher_process_worker,
-        args=(matcher_queue, shared_array, lock, [args.db],
-              cfg.zoom_level, cfg.confidence_threshold,
-              seed_lat, seed_lon, cfg.camera_fov_deg,
-              frame_src.width, frame_src.height,
-              False, flight_bbox,
-              args.match_alt_min),
-        daemon=True)
-    matcher_proc.start()
-
-    if is_video:
-        logger.info("Video mode detected. Warming up background matcher for 6 seconds to let PyTorch/SuperPoint load...")
-        time.sleep(6.0)
+    # Background matcher process (skipped in -dtm / VO-only mode)
+    matcher_proc = None
+    if not disable_terrain_matching:
+        matcher_proc = multiprocessing.Process(
+            target=matcher_process_worker,
+            args=(matcher_queue, shared_array, lock, [args.db],
+                  cfg.zoom_level, cfg.confidence_threshold,
+                  seed_lat, seed_lon, active_fov,
+                  frame_src.width, frame_src.height,
+                  False, flight_bbox,
+                  args.match_alt_min),
+            daemon=True)
+        matcher_proc.start()
+        if is_video:
+            logger.info(
+                "%sVideo mode: warming up background matcher (6s) for SuperPoint load...",
+                fov_tag,
+            )
+            time.sleep(6.0)
 
     # State
     prev_telem_ms: Optional[float] = None
@@ -551,7 +683,10 @@ def run_pipeline(args: argparse.Namespace) -> None:
 
     logger.info("=" * 60)
     logger.info("MOONFLYER 2026 — Unified Pipeline Started")
-    logger.info("Source: %s | DB: %s | Mode: %s", args.source, args.db, source_type)
+    logger.info(
+        "Source: %s | DB: %s | Mode: %s | FOV: %.1f°",
+        args.source, args.db, source_type, active_fov,
+    )
     logger.info(
         "Pixhawk model: takeoff GPS from SRT seed; heading/alt/speed each frame; "
         "position after jamming = VO + map lock only"
@@ -692,8 +827,7 @@ def run_pipeline(args: argparse.Namespace) -> None:
             # 3. Depth estimation (every 5 frames)
             scale_mpp = None
             if frame_count % 5 == 0:
-                scale_mpp = depth_est.estimate_scale(
-                    frame, alt_m=current_alt, fov_deg=cfg.camera_fov_deg)
+                scale_mpp = depth_est.estimate_scale(frame, alt_m=current_alt)
 
             # 4. Kalman predict
             kf.predict(dt=dt)
@@ -725,7 +859,8 @@ def run_pipeline(args: argparse.Namespace) -> None:
                 and current_alt >= MIN_RECOVERY_MATCH_ALT_M
             )
             if (
-                map_matching_enabled
+                not disable_terrain_matching
+                and map_matching_enabled
                 and has_cruised_alt
                 and (current_alt >= args.match_alt_min or recovery_match)
                 and not matcher_queue.full()
@@ -950,9 +1085,29 @@ def run_pipeline(args: argparse.Namespace) -> None:
         # Cleanup
         csv_fh.close()
 
-        # ── Phase 3D: End-of-run summary (video mode) ────────────────────
+        run_summary: Optional[RunSummary] = None
+        html_path: Optional[str] = None
+        if args.export_html:
+            try:
+                html_path = csv_path.replace(".csv", ".html")
+                generate_postflight_map(csv_path, html_path, every=1, waypoints_path=args.waypoints)
+                logger.info("Interactive HTML map generated: %s", html_path)
+            except Exception as e:
+                logger.error("Failed to generate HTML map: %s", e)
+
         if is_video and errors_for_summary:
-            _print_summary(errors_for_summary, frame_count, csv_path)
+            health_report = health.get_report()
+            run_summary = summary_from_errors(
+                errors_for_summary,
+                frame_count,
+                fov_deg=active_fov,
+                terrain_matching=not disable_terrain_matching,
+                csv_path=csv_path,
+                map_locks=health_report.get("successful_matches", 0),
+                html_path=html_path,
+            )
+            if run_summary:
+                _print_summary(run_summary)
 
         frame_src.stop()
         if args.display:
@@ -965,13 +1120,7 @@ def run_pipeline(args: argparse.Namespace) -> None:
         health.log_report()
         logger.info("Pipeline shutdown complete. CSV: %s", csv_path)
 
-        if args.export_html:
-            try:
-                html_path = csv_path.replace(".csv", ".html")
-                generate_postflight_map(csv_path, html_path, every=1, waypoints_path=args.waypoints)
-                logger.info("Interactive HTML map generated: %s", html_path)
-            except Exception as e:
-                logger.error("Failed to generate HTML map: %s", e)
+        return run_summary
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -1017,54 +1166,26 @@ def _draw_overlay(frame, frame_idx, ts_ms,
                 (10, y), font, fs, (150, 150, 150), 1)
 
 
-def _print_summary(errors: list, frame_count: int, csv_path: str) -> None:
-    """Print end-of-run accuracy summary (video mode only)."""
-    n = len(errors)
-    if n == 0:
-        return
-    mean_err = sum(errors) / n
-    max_err = max(errors)
-    rmse = math.sqrt(sum(e * e for e in errors) / n)
-    final_err = errors[-1]
-    w10 = sum(1 for e in errors if e < 10) / n * 100
-    w50 = sum(1 for e in errors if e < 50) / n * 100
-    w100 = sum(1 for e in errors if e < 100) / n * 100
-
+def _print_summary(summary: RunSummary) -> None:
+    """Print end-of-run accuracy summary and append SUMMARY row to CSV."""
     logger.info("=" * 60)
     logger.info("END-OF-RUN ACCURACY SUMMARY")
     logger.info("=" * 60)
-    logger.info("  Frames processed : %d", frame_count)
-    logger.info("  Frames with GT   : %d", n)
-    logger.info("  Mean error       : %.2f m", mean_err)
-    logger.info("  Max error        : %.2f m", max_err)
-    logger.info("  RMSE             : %.2f m", rmse)
-    logger.info("  Final error      : %.2f m", final_err)
-    logger.info("  Within 10m       : %.1f%%", w10)
-    logger.info("  Within 50m       : %.1f%%", w50)
-    logger.info("  Within 100m      : %.1f%%", w100)
-    logger.info("  Results saved to : %s", csv_path)
+    logger.info("  Mode             : %s @ %.0f° FOV", summary.mode_label, summary.fov_deg)
+    logger.info("  Frames processed : %d", summary.frame_count)
+    logger.info("  Frames with GT   : %d", summary.frames_with_gt)
+    logger.info("  Mean error       : %.2f m", summary.mean_err_m)
+    logger.info("  Max error        : %.2f m", summary.max_err_m)
+    logger.info("  RMSE             : %.2f m", summary.rmse_m)
+    logger.info("  Final error      : %.2f m", summary.final_err_m)
+    logger.info("  Within 10m       : %.1f%%", summary.pct_within_10m)
+    logger.info("  Within 50m       : %.1f%%", summary.pct_within_50m)
+    logger.info("  Within 100m      : %.1f%%", summary.pct_within_100m)
+    logger.info("  Map locks        : %d", summary.map_locks)
+    logger.info("  Results saved to : %s", summary.csv_path)
     logger.info("=" * 60)
-
     try:
-        with open(csv_path, "a", newline="") as f:
-            fieldnames = [
-                "frame_index", "timestamp_ms",
-                "gt_lat", "gt_lon", "gt_alt", "gt_heading",
-                "est_lat", "est_lon",
-                "error_m", "heading_source",
-                "nav_state", "map_confidence", "map_inliers",
-            ]
-            writer = csv.DictWriter(f, fieldnames=fieldnames)
-            writer.writerow({
-                "frame_index": "SUMMARY",
-                "timestamp_ms": f"mean_error_m: {mean_err:.2f}",
-                "gt_lat": f"max_error_m: {max_err:.2f}",
-                "gt_lon": f"rmse_m: {rmse:.2f}",
-                "gt_alt": f"pct_within_10m: {w10:.1f}%",
-                "gt_heading": f"pct_within_50m: {w50:.1f}%",
-                "est_lat": f"pct_within_100m: {w100:.1f}%",
-                "est_lon": f"final_error_m: {final_err:.2f}"
-            })
+        append_summary_row(summary.csv_path, summary)
     except Exception as e:
         logger.error("Failed to append summary row to CSV: %s", e)
 
@@ -1100,6 +1221,8 @@ def _shutdown_matcher(proc, q) -> None:
 # ── Entry point ──────────────────────────────────────────────────────────────
 
 def main() -> None:
+    global _SHUTDOWN
+
     try:
         multiprocessing.set_start_method('spawn', force=True)
     except RuntimeError:
@@ -1109,13 +1232,91 @@ def main() -> None:
     setup_logging(
         level="DEBUG" if args.debug else CONFIG.log_level,
         log_file=CONFIG.log_file)
+    try:
+        _apply_sweep_fov_args(args)
+    except ValueError as exc:
+        logger.error("%s", exc)
+        sys.exit(2)
+
+    extracted_bbox = get_bbox_from_mbtiles(args.db)
+    if extracted_bbox:
+        app_config.flight_test_bbox = extracted_bbox
+        CONFIG.flight_test_bbox = extracted_bbox
+        logger.info("[Init] Successfully loaded coordinates from %s", args.db)
+    else:
+        logger.error("[Init] CRITICAL: Failed to load bounds from %s. Exiting.", args.db)
+        sys.exit(1)
 
     ok = validate_config(CONFIG, db_path=args.db)
     if not ok:
         logger.error("Config validation failed — aborting.")
         sys.exit(1)
 
-    run_pipeline(args)
+    app_config.current_fov = (
+        args.fov if args.fov is not None else app_config.DEFAULT_CAMERA_FOV_DEG
+    )
+    CONFIG.camera_fov_deg = app_config.current_fov
+
+    fovs_to_run = _resolve_fovs_to_run(args)
+    session_ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+    if args.benchmark:
+        bench_ts = session_ts
+        bench_results: list[RunSummary] = []
+        tm_modes = [True] if args.disable_terrain_matching else [False, True]
+        for fov in fovs_to_run:
+            for disable_tm in tm_modes:
+                _SHUTDOWN = False
+                app_config.current_fov = fov
+                CONFIG.camera_fov_deg = fov
+                mode = "vo" if disable_tm else "tm"
+                csv_path = _resolve_out_path(
+                    args, fov, benchmark_ts=bench_ts, mode=mode,
+                )
+                logger.info(
+                    "BENCHMARK run: FOV=%.0f° mode=%s → %s",
+                    fov, mode.upper(), csv_path,
+                )
+                summary = run_pipeline(
+                    args,
+                    fov_deg=fov,
+                    disable_terrain_matching=disable_tm,
+                    csv_path_override=csv_path,
+                )
+                if summary:
+                    bench_results.append(summary)
+        if bench_results:
+            html_out = args.benchmark_html or f"logs/benchmark_{bench_ts}.html"
+            out_path = generate_benchmark_report(
+                bench_results,
+                html_out,
+                source=args.source,
+                db=args.db,
+                limit=args.limit,
+            )
+            logger.info("Benchmark comparison HTML: %s", out_path)
+            logger.info(
+                "Benchmark CSVs: %s",
+                ", ".join(r.csv_path for r in bench_results),
+            )
+            if args.sweep_fov is not None:
+                _log_fov_sweep_winner(bench_results)
+        else:
+            logger.error("Benchmark produced no results.")
+            sys.exit(1)
+        return
+
+    for fov in fovs_to_run:
+        _SHUTDOWN = False
+        app_config.current_fov = fov
+        CONFIG.camera_fov_deg = fov
+        run_pipeline(
+            args,
+            fov_deg=fov,
+            disable_terrain_matching=args.disable_terrain_matching,
+            session_ts=session_ts,
+        )
+        logger.info("[%g° FOV] --- Pipeline Run Complete ---", fov)
 
 
 if __name__ == "__main__":

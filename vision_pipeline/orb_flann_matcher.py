@@ -205,13 +205,26 @@ class OrbFlannMatcher:
         pt = np.float32([[cx_q, cy_q]]).reshape(-1, 1, 2)
         mapped = cv2.perspectiveTransform(pt, H)[0][0]
 
-        comp_w = comp_eq.shape[1]
+        # Un-rotate mapped point back to North-up composite frame
+        hdg = float(heading_deg) % 360.0
+        if hdg != 0.0:
+            comp_w = comp_eq.shape[1]
+            comp_h = comp_eq.shape[0]
+            center_rot = (comp_w / 2.0, comp_h / 2.0)
+            rot_mat = cv2.getRotationMatrix2D(center_rot, -hdg, 1.0)
+            comp_pt = rot_mat @ np.array([mapped[0], mapped[1], 1.0])
+            comp_x = comp_pt[0]
+            comp_y = comp_pt[1]
+        else:
+            comp_x = mapped[0]
+            comp_y = mapped[1]
+
         base_tx = center_tx - rad
         base_ty = center_ty - rad
-        tile_dx = int(mapped[0]) // TILE_SIZE
-        tile_dy = int(mapped[1]) // TILE_SIZE
-        sub_px = mapped[0] - tile_dx * TILE_SIZE
-        sub_py = mapped[1] - tile_dy * TILE_SIZE
+        tile_dx = int(comp_x) // TILE_SIZE
+        tile_dy = int(comp_y) // TILE_SIZE
+        sub_px = comp_x - tile_dx * TILE_SIZE
+        sub_py = comp_y - tile_dy * TILE_SIZE
         abs_tx = base_tx + tile_dx
         abs_ty = base_ty + tile_dy
 

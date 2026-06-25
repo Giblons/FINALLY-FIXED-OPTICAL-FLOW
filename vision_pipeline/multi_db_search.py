@@ -173,7 +173,6 @@ class MultiDatabaseSearch:
             sp_matcher = SuperPointMatcher(
                 store=store,
                 zoom=zoom,
-                camera_fov_deg=camera_fov_deg,
                 camera_w=camera_w,
                 camera_h=camera_h,
                 confidence_threshold=confidence_threshold,
@@ -556,11 +555,10 @@ class MultiDatabaseSearch:
         self._current_heading = heading_deg
         cx, cy = current
 
-        # Single-orientation matching only: SRT heading pre-warps the query
-        # north-up before SuperPoint. 4-way SP-ROT adds ~4× latency with no
-        # benefit when hardware heading is available.
+        # Enable rotation search dynamically based on state (bootstrapping / recovery)
+        use_rot = should_use_rotation_search(self.nav_state, self._lost_frames)
         for _, matcher in self._matchers:
-            matcher._enable_rotation = False
+            matcher._enable_rotation = use_rot
 
         # Lazy precomputation of query features
         precomputed_feats = {}
@@ -625,7 +623,7 @@ class MultiDatabaseSearch:
                 )
                 pos, conf, debug, strategy = self._hybrid_match_at_tile(
                     db_name, matcher, orb_matcher, query_bgr, tx, ty,
-                    altitude_m, heading_deg, composite_radius=0,
+                    altitude_m, heading_deg, composite_radius=1,
                     lost_frames=lost,
                     precomputed_feats=get_precomputed_feats(db_name, matcher),
                 )

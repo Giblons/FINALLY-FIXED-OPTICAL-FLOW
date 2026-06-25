@@ -1,5 +1,6 @@
 # Large local data (keep on disk, not in git)
 CHIAYI/
+MAGUANG/
 databases/
 logs/
 *.mkv
@@ -14,10 +15,14 @@ __pycache__/
 .kilo/
 *.egg-info/
 .venv/
+.venv-gnss/
 venv/
 
+# Vendored / cloned deps (install separately)
+LightGlue/
+
 # Runtime / scratch
-uav_gnss_denied.log
+uav_gnss_denied.log*
 scratch/
 nmea_output/
 

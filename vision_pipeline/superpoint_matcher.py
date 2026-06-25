@@ -45,7 +45,7 @@ def _rotate_tile_north_up(tile_gray: np.ndarray, heading_deg: float) -> np.ndarr
         return tile_gray
     h, w = tile_gray.shape[:2]
     center = (w / 2.0, h / 2.0)
-    rot_mat = cv2.getRotationMatrix2D(center, -hdg, 1.0)
+    rot_mat = cv2.getRotationMatrix2D(center, hdg, 1.0)
     return cv2.warpAffine(
         tile_gray, rot_mat, (w, h),
         flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=128,
@@ -292,7 +292,8 @@ class SuperPointLightGlueInference:
         else:
             tensor = numpy_image_to_torch(gray_img).to(self.device)
             # FIX 2: Pad to fixed dimensions to prevent torch.compile CUDAGraph recompilation
-            tensor = self._pad_to_fixed_size(tensor)
+            if self.use_compile:
+                tensor = self._pad_to_fixed_size(tensor)
             with torch.no_grad():
                 return self.extractor.extract(tensor)
 
@@ -372,7 +373,7 @@ class SuperPointMatcher:
         self,
         store,
         zoom: int = 18,
-        camera_fov_deg: float = 75.0,
+
         camera_w: int = 960,
         camera_h: int = 720,
         confidence_threshold: float = 0.12,
@@ -384,7 +385,7 @@ class SuperPointMatcher:
     ) -> None:
         self._store = store
         self._zoom = zoom
-        self._fov = camera_fov_deg
+
         self._cam_w = camera_w
         self._cam_h = camera_h
         self._threshold = confidence_threshold
@@ -408,9 +409,9 @@ class SuperPointMatcher:
         self._tile_feature_cache = collections.OrderedDict()
 
         logger.info(
-            "SuperPointMatcher initialized: zoom=%d, FOV=%.0f°, "
+            "SuperPointMatcher initialized: zoom=%d, "
             "threshold=%.2f, rotation_check=%s",
-            zoom, camera_fov_deg, confidence_threshold, enable_rotation_check,
+            zoom, confidence_threshold, enable_rotation_check,
         )
 
     def _extract_features(self, gray_img: np.ndarray) -> Dict:
@@ -434,7 +435,7 @@ class SuperPointMatcher:
         query_bgr = _as_bgr(query_bgr)
         q_h, q_w = query_bgr.shape[:2]
         target_w, target_h = _compute_query_scale(
-            altitude_m, self._fov, q_w, q_h,
+            altitude_m, q_w, q_h,
             self._lat_hint, self._zoom,
         )
 
@@ -483,23 +484,12 @@ class SuperPointMatcher:
 
         q_h, q_w = query_bgr.shape[:2]
         target_w, target_h = _compute_query_scale(
-            altitude_m, self._fov, q_w, q_h,
+            altitude_m, q_w, q_h,
             self._lat_hint, self._zoom,
         )
 
         comp_gray = cv2.cvtColor(composite, cv2.COLOR_BGR2GRAY)
         comp_eq = self._clahe.apply(comp_gray)
-        comp_eq = _rotate_tile_north_up(comp_eq, heading_deg)
-
-        tile_key = (center_tx, center_ty, rad, int(heading_deg) % 360)
-        if tile_key in self._tile_feature_cache:
-            feats_comp = self._tile_feature_cache.pop(tile_key)
-            self._tile_feature_cache[tile_key] = feats_comp
-        else:
-            feats_comp = self._extract_features(comp_eq)
-            self._tile_feature_cache[tile_key] = feats_comp
-            if len(self._tile_feature_cache) > 64:
-                self._tile_feature_cache.popitem(last=False)
 
         # Query frame stays unrotated; tile is north-up aligned above
         query_small = cv2.resize(query_bgr, (target_w, target_h), interpolation=cv2.INTER_AREA)
@@ -522,45 +512,104 @@ class SuperPointMatcher:
             if precomputed_query_feats is not None and 0 in precomputed_query_feats
             else self._extract_features(query_eq)
         )
-        matched_q, matched_c, n_matches = self._match_features(feats_query, feats_comp)
 
-        if n_matches >= 4:
+        # Determine rotation angles to try
+        rot_angles = [0.0, 90.0, 180.0, 270.0] if self._enable_rotation else [0.0]
+
+        for rot_deg in rot_angles:
+            trial_heading = rot_deg if self._enable_rotation else heading_deg
+            comp_eq_rot = _rotate_tile_north_up(comp_eq, trial_heading)
+
+            tile_key = (center_tx, center_ty, rad, int(trial_heading) % 360)
+            if tile_key in self._tile_feature_cache:
+                feats_comp = self._tile_feature_cache.pop(tile_key)
+                self._tile_feature_cache[tile_key] = feats_comp
+            else:
+                feats_comp = self._extract_features(comp_eq_rot)
+                self._tile_feature_cache[tile_key] = feats_comp
+                if len(self._tile_feature_cache) > 64:
+                    self._tile_feature_cache.popitem(last=False)
+
+            matched_q, matched_c, n_matches = self._match_features(feats_query, feats_comp)
+
+            if self._enable_rotation:
+                logger.info("[SP-ROT] rot=%d: n_matches=%d", int(rot_deg), n_matches)
+
             min_inliers = compute_dynamic_inlier_threshold(altitude_m)
             if lost_frames > 200:
                 min_inliers = min(min_inliers, 6)
-            if n_matches >= min_inliers:
-                H, mask = compute_homography_with_refinement(
-                    query_eq, comp_eq, matched_q, matched_c, self._ransac_threshold
-                )
-                if mask is not None and H is not None:
-                    inliers = int(mask.sum())
-                    if inliers >= min_inliers:
-                        conf = min(1.0, inliers / 24.0)
-                        if _is_valid_homography(
-                            H, target_w, target_h, target_w, target_h, inliers=inliers
-                        ):
-                            cx_q = target_w / 2.0
-                            cy_q = target_h / 2.0
-                            pt = np.float32([[cx_q, cy_q]]).reshape(-1, 1, 2)
-                            mapped = cv2.perspectiveTransform(pt, H)[0][0]
-                            base_tx = center_tx - rad
-                            base_ty = center_ty - rad
-                            tile_dx = int(mapped[0]) // TILE_SIZE
-                            tile_dy = int(mapped[1]) // TILE_SIZE
-                            sub_px = mapped[0] - tile_dx * TILE_SIZE
-                            sub_py = mapped[1] - tile_dy * TILE_SIZE
-                            abs_tx = base_tx + tile_dx
-                            abs_ty = base_ty + tile_dy
-                            lat, lon = pixel_to_lat_lon(
-                                sub_px, sub_py, abs_tx, abs_ty, self._zoom
+
+            if n_matches >= 4:
+                if n_matches >= min_inliers:
+                    H, mask = compute_homography_with_refinement(
+                        query_eq, comp_eq_rot, matched_q, matched_c, self._ransac_threshold
+                    )
+                    if mask is not None and H is not None:
+                        inliers = int(mask.sum())
+                        if self._enable_rotation:
+                            logger.info(
+                                "[SP-ROT] rot=%d: RANSAC inliers=%d (min_required=%d, alt=%dm, lost_frames=%d)",
+                                int(rot_deg), inliers, min_inliers, int(altitude_m), lost_frames
                             )
-                            best_pos = (lat, lon)
-                            best_conf = conf
-                            best_inliers = inliers
-                            best_n_matches = n_matches
-                            best_H = H
-                            best_matched_q = matched_q
-                            best_matched_c = matched_c
+                        if inliers >= min_inliers:
+                            valid_geom = _is_valid_homography(
+                                H, target_w, target_h, target_w, target_h, inliers=inliers
+                            )
+                            if self._enable_rotation:
+                                logger.info("[SP-ROT] rot=%d: Geometry valid=%s", int(rot_deg), valid_geom)
+
+                            if valid_geom:
+                                if inliers > best_inliers:
+                                    cx_q = target_w / 2.0
+                                    cy_q = target_h / 2.0
+                                    pt = np.float32([[cx_q, cy_q]]).reshape(-1, 1, 2)
+                                    mapped = cv2.perspectiveTransform(pt, H)[0][0]
+
+                                    # Un-rotate mapped point back to North-up composite frame
+                                    if trial_heading != 0.0:
+                                        comp_w = comp_eq_rot.shape[1]
+                                        comp_h = comp_eq_rot.shape[0]
+                                        center_rot = (comp_w / 2.0, comp_h / 2.0)
+                                        rot_mat = cv2.getRotationMatrix2D(center_rot, -trial_heading, 1.0)
+                                        comp_pt = rot_mat @ np.array([mapped[0], mapped[1], 1.0])
+                                        comp_x = comp_pt[0]
+                                        comp_y = comp_pt[1]
+                                    else:
+                                        comp_x = mapped[0]
+                                        comp_y = mapped[1]
+
+                                    base_tx = center_tx - rad
+                                    base_ty = center_ty - rad
+                                    tile_dx = int(comp_x) // TILE_SIZE
+                                    tile_dy = int(comp_y) // TILE_SIZE
+                                    sub_px = comp_x - tile_dx * TILE_SIZE
+                                    sub_py = comp_y - tile_dy * TILE_SIZE
+                                    abs_tx = base_tx + tile_dx
+                                    abs_ty = base_ty + tile_dy
+                                    lat, lon = pixel_to_lat_lon(
+                                        sub_px, sub_py, abs_tx, abs_ty, self._zoom
+                                    )
+                                    best_pos = (lat, lon)
+                                    best_conf = min(1.0, inliers / 24.0)
+                                    best_inliers = inliers
+                                    best_n_matches = n_matches
+                                    best_H = H
+                                    best_matched_q = matched_q
+                                    best_matched_c = matched_c
+                                    best_heading = trial_heading
+                                    best_rot_deg = rot_deg
+                        else:
+                            if self._enable_rotation:
+                                logger.info(
+                                    "[SP-ROT] rot=%d: REJECTED by dynamic inlier gate (inliers=%d < %d)",
+                                    int(rot_deg), inliers, min_inliers
+                                )
+            else:
+                if self._enable_rotation:
+                    logger.info(
+                        "[SP-ROT] rot=%d: REJECTED early (n_matches=%d < min_inliers=%d)",
+                        int(rot_deg), n_matches, min_inliers
+                    )
 
         debug["n_matches"] = best_n_matches
         debug["n_inliers"] = best_inliers
@@ -650,10 +699,11 @@ def _is_valid_homography(H: np.ndarray, w: float, h: float, target_w: float, tar
 
 
 def _compute_query_scale(
-    altitude_m: float, fov_deg: float, cam_w: int, cam_h: int,
+    altitude_m: float, cam_w: int, cam_h: int,
     lat: float, zoom: int,
 ) -> Tuple[int, int]:
-    ground_w = 2.0 * altitude_m * math.tan(math.radians(fov_deg / 2.0))
+    import config
+    ground_w = config.ground_width_m(altitude_m)
     meters_per_pixel_tile = (
         156543.03392 * math.cos(math.radians(lat)) / (2 ** zoom)
     )

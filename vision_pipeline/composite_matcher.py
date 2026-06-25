@@ -558,3 +558,4 @@ class CompositeMatcher:
     def target_size(self) -> Tuple[int, int]:
         """Target query dimensions (width, height) at tile GSD."""
         return self._target_w, self._target_h
+        return self._target_w, self._target_h

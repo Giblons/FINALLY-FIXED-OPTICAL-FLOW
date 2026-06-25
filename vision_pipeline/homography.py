@@ -49,19 +49,19 @@ IDENTITY_TRANSLATION_THRESHOLD_PX: float = 0.5
 _TILE_SIZE = TILE_SIZE
 
 
-def build_intrinsic_matrix(fov_deg: float, image_w: int, image_h: int) -> np.ndarray:
+def build_intrinsic_matrix(image_w: int, image_h: int) -> np.ndarray:
     """
     Build a 3×3 camera intrinsic matrix K from horizontal FOV and image size.
 
     Args:
-        fov_deg:  Horizontal field-of-view in degrees.
         image_w:  Image width in pixels.
         image_h:  Image height in pixels.
 
     Returns:
         3×3 float64 intrinsic matrix K.
     """
-    fx = (image_w / 2.0) / math.tan(math.radians(fov_deg / 2.0))
+    import config
+    fx = config.horizontal_focal_length_px(image_w)
     fy = fx  # Assume square pixels
     cx = image_w / 2.0
     cy = image_h / 2.0
@@ -80,7 +80,6 @@ class HomographyDecomposer:
 
     Args:
         zoom:            Zoom level of the map tiles.
-        camera_fov_deg:  Camera horizontal FOV in degrees.
         image_width:     Camera image width in pixels.
         image_height:    Camera image height in pixels.
         tile_size:       Tile pixel size (default 256).
@@ -94,20 +93,17 @@ class HomographyDecomposer:
     def __init__(
         self,
         zoom: int,
-        camera_fov_deg: float,
         image_width: int = 1280,
         image_height: int = 720,
         tile_size: int = _TILE_SIZE,
     ) -> None:
         self._zoom = zoom
-        self._fov_deg = camera_fov_deg
         self._img_w = image_width
         self._img_h = image_height
         self._tile_size = tile_size
 
-        # Build camera intrinsic matrix
-        self._K = build_intrinsic_matrix(camera_fov_deg, image_width, image_height)
-        self._focal_px = self._K[0, 0]
+        # Remove cached K to force dynamic calculation at runtime
+        pass
 
         # Centre of the camera image in pixels
         self._cx = image_width / 2.0
@@ -174,7 +170,8 @@ class HomographyDecomposer:
             if target_w is not None and target_h is not None:
                 # The camera focal length in pixels (fx/fy) is physical and depends only on
                 # the unrotated width (target_w) and horizontal FOV.
-                fx = (target_w / 2.0) / math.tan(math.radians(self._fov_deg / 2.0))
+                import config
+                fx = config.horizontal_focal_length_px(target_w)
                 fy = fx
                 if rot_deg in [90, 270]:
                     cx = target_h / 2.0
@@ -188,7 +185,7 @@ class HomographyDecomposer:
                     [0.0, 0.0, 1.0]
                 ], dtype=np.float64)
             else:
-                K_decomp = self._K
+                K_decomp = build_intrinsic_matrix(self._img_w, self._img_h)
 
             # --- [DEBUG LOG] Degenerate / Identity homography check ---
             if self._is_identity(H):
@@ -324,8 +321,8 @@ class HomographyDecomposer:
             heading_deg = (heading_est + rot_deg - yaw_deg) % 360.0
 
             # --- STEP 5: Extract absolute WGS84 position ---
-            # Rotate t_best by rot_deg clockwise to convert to North-up frame
-            phi = math.radians(rot_deg)
+            # Rotate t_best by heading_est + rot_deg to convert to North-up frame
+            phi = math.radians(heading_est + rot_deg)
             cos_phi = math.cos(phi)
             sin_phi = math.sin(phi)
             tx_north = t_best[0] * cos_phi - t_best[1] * sin_phi

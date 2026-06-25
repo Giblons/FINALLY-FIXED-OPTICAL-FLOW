@@ -1,0 +1,726 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>UAV GNSS-Denied Visual Navigation System Documentation</title>
+    
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
+    
+    <!-- PrismJS for syntax highlighting -->
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism-tomorrow.min.css" rel="stylesheet" />
+    
+    <style>
+        :root {
+            --bg-color: #0d1117;
+            --container-bg: #161b22;
+            --text-primary: #e6edf3;
+            --text-secondary: #8d96a0;
+            --border-color: #30363d;
+            --accent-color: #58a6ff;
+            --accent-glow: rgba(88, 166, 255, 0.15);
+            --code-bg: #0a0d12;
+            --quote-bg: #1f242c;
+            --table-header: #21262d;
+            --table-alt: #1c2128;
+            --btn-bg: #21262d;
+            --btn-text: #c9d1d9;
+            --btn-border: #30363d;
+            --card-shadow: rgba(0, 0, 0, 0.2);
+        }
+
+        .light-theme {
+            --bg-color: #f6f8fa;
+            --container-bg: #ffffff;
+            --text-primary: #24292f;
+            --text-secondary: #57606a;
+            --border-color: #d0d7de;
+            --accent-color: #0969da;
+            --accent-glow: rgba(9, 105, 218, 0.1);
+            --code-bg: #f6f8fa;
+            --quote-bg: #f8f9fa;
+            --table-header: #f6f8fa;
+            --table-alt: #ffffff;
+            --btn-bg: #ffffff;
+            --btn-text: #24292f;
+            --btn-border: #d0d7de;
+            --card-shadow: rgba(0, 0, 0, 0.05);
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            background-color: var(--bg-color);
+            color: var(--text-primary);
+            font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+            line-height: 1.625;
+            padding: 16px;
+            display: flex;
+            justify-content: center;
+            min-height: 100vh;
+            transition: background-color 0.3s ease, color 0.3s ease;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        .wrapper {
+            width: 100%;
+            max-width: 860px;
+            background-color: var(--container-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 16px;
+            padding: 32px 40px;
+            box-shadow: 0 8px 32px var(--card-shadow);
+            position: relative;
+            transition: background-color 0.3s ease, border-color 0.3s ease;
+        }
+
+        @media (max-width: 768px) {
+            body {
+                padding: 8px;
+            }
+            .wrapper {
+                padding: 24px 16px;
+                border-radius: 12px;
+            }
+        }
+
+        /* Header controls */
+        .controls {
+            display: flex;
+            justify-content: flex-end;
+            gap: 12px;
+            margin-bottom: 24px;
+            border-bottom: 1px solid var(--border-color);
+            padding-bottom: 16px;
+        }
+
+        .btn {
+            background-color: var(--btn-bg);
+            color: var(--btn-text);
+            border: 1px solid var(--btn-border);
+            padding: 8px 16px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-family: inherit;
+            font-size: 14px;
+            font-weight: 500;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            transition: all 0.2s ease;
+        }
+
+        .btn:hover {
+            background-color: var(--accent-glow);
+            border-color: var(--accent-color);
+            color: var(--accent-color);
+        }
+
+        /* Typography styling */
+        h1, h2, h3, h4 {
+            font-family: 'Outfit', sans-serif;
+            color: var(--text-primary);
+            font-weight: 600;
+            margin-top: 32px;
+            margin-bottom: 16px;
+            line-height: 1.25;
+        }
+
+        h1 {
+            font-size: 2.2rem;
+            border-bottom: 2px solid var(--border-color);
+            padding-bottom: 12px;
+            margin-top: 16px;
+            background: linear-gradient(120deg, var(--text-primary), var(--accent-color));
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        h2 {
+            font-size: 1.6rem;
+            border-bottom: 1px solid var(--border-color);
+            padding-bottom: 8px;
+            color: var(--accent-color);
+        }
+
+        h3 {
+            font-size: 1.25rem;
+        }
+
+        p {
+            margin-bottom: 16px;
+            color: var(--text-primary);
+        }
+
+        a {
+            color: var(--accent-color);
+            text-decoration: none;
+            border-bottom: 1px dashed transparent;
+            transition: border-color 0.2s ease;
+        }
+
+        a:hover {
+            border-bottom-color: var(--accent-color);
+        }
+
+        /* Lists */
+        ul, ol {
+            margin-bottom: 16px;
+            padding-left: 24px;
+        }
+
+        li {
+            margin-bottom: 8px;
+        }
+
+        /* Blockquotes / Alerts */
+        blockquote {
+            background-color: var(--quote-bg);
+            border-left: 4px solid var(--accent-color);
+            padding: 16px 20px;
+            border-radius: 0 8px 8px 0;
+            margin-bottom: 20px;
+            color: var(--text-primary);
+        }
+        
+        blockquote p {
+            margin-bottom: 0;
+        }
+
+        /* Code Blocks */
+        pre {
+            background-color: var(--code-bg) !important;
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 16px !important;
+            margin-bottom: 20px;
+            overflow-x: auto;
+        }
+
+        code {
+            font-family: 'Fira Code', monospace;
+            font-size: 0.9em;
+            background-color: var(--code-bg);
+            padding: 2px 6px;
+            border-radius: 4px;
+            border: 1px solid var(--border-color);
+            color: var(--accent-color);
+        }
+
+        pre code {
+            background-color: transparent;
+            padding: 0;
+            border-radius: 0;
+            border: none;
+            color: inherit;
+        }
+
+        /* Tables */
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 24px;
+            font-size: 0.95rem;
+        }
+
+        th, td {
+            padding: 12px 16px;
+            border: 1px solid var(--border-color);
+            text-align: left;
+        }
+
+        th {
+            background-color: var(--table-header);
+            font-weight: 600;
+        }
+
+        tr:nth-child(even) {
+            background-color: var(--table-alt);
+        }
+
+        /* Horizontal Rules */
+        hr {
+            border: 0;
+            height: 1px;
+            background-color: var(--border-color);
+            margin: 32px 0;
+        }
+
+        /* Mermaid styling adjustment */
+        .mermaid {
+            background-color: transparent !important;
+            display: flex;
+            justify-content: center;
+            margin: 20px 0;
+        }
+
+        /* Back to top button for mobile */
+        .back-to-top {
+            position: fixed;
+            bottom: 24px;
+            right: 24px;
+            background-color: var(--accent-color);
+            color: #ffffff;
+            border: none;
+            width: 48px;
+            height: 48px;
+            border-radius: 50%;
+            cursor: pointer;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 20px;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.3s ease;
+            z-index: 100;
+        }
+
+        .back-to-top.visible {
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        /* Graphic Cards Layout */
+        .card {
+            background-color: var(--quote-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 16px 20px;
+            margin-bottom: 20px;
+        }
+
+        .status-badge {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 4px;
+            font-size: 0.8em;
+            font-weight: 600;
+            text-transform: uppercase;
+        }
+
+        .status-integrated {
+            background-color: #2ea44f;
+            color: #ffffff;
+        }
+
+        .status-proposed {
+            background-color: #dbab09;
+            color: #ffffff;
+        }
+    </style>
+</head>
+<body>
+    <div class="wrapper">
+        <div class="controls">
+            <button class="btn" id="themeToggle">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="4"></circle>
+                    <path d="M12 2v2"></path>
+                    <path d="M12 20v2"></path>
+                    <path d="M4.93 4.93l1.41 1.41"></path>
+                    <path d="M17.66 17.66l1.41 1.41"></path>
+                    <path d="M2 12h2"></path>
+                    <path d="M20 12h2"></path>
+                    <path d="M6.34 17.66l-1.41 1.41"></path>
+                    <path d="M19.07 4.93l-1.41 1.41"></path>
+                </svg>
+                <span>Theme</span>
+            </button>
+            <button class="btn" onclick="window.print()">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="6 9 6 2 18 2 18 9"></polyline>
+                    <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+                    <rect x="6" y="14" width="12" height="8"></rect>
+                </svg>
+                <span>Print/PDF</span>
+            </button>
+        </div>
+
+        <article id="doc-content">
+            <h1>UAV GNSS-Denied Visual Navigation System</h1>
+            <h2>Technical Documentation &amp; Status Report</h2>
+            <blockquote>
+                <p><strong>Project</strong>: MOONFLYER Competition 2026 — GNSS-Denied Navigation<br />
+                <strong>Hardware Target</strong>: NVIDIA Jetson Orin Nano (Secondary/Alternative: Radxa Cubie A7Z SBC)<br />
+                <strong>Camera Setup</strong>: 640x480 Resolution, 73° FOV<br />
+                <strong>Flight Area</strong>: Chiayi / Yunlin County, Taiwan (~23.73°N, 120.37°E)<br />
+                <strong>Last Updated</strong>: June 22, 2026<br />
+                <strong>Quick Start</strong>: <a href="SYSTEM_QUICK_MANUAL.md">SYSTEM_QUICK_MANUAL.md</a> · <strong>Diagram</strong>: <a href="pipeline_diagram.drawio">pipeline_diagram.drawio</a></p>
+            </blockquote>
+            <hr />
+
+            <h2>1. System Overview &amp; Strategic Context</h2>
+            
+            <div class="card">
+                <pre style="background-color: transparent !important; border: none; padding: 0 !important; margin: 0;">
+                   ┌──────────────────────────────────────────────┐
+                   │        State-Sponsored Jamming/Spoofing       │
+                   └──────────────────────┬───────────────────────┘
+                                          ▼
+                   ┌──────────────────────────────────────────────┐
+                   │    Zero-RF Decentralized Edge Localizer      │
+                   │    Downward Camera + Offline Database        │
+                   └──────────────────────┬───────────────────────┘
+                                          ▼
+                   ┌──────────────────────────────────────────────┐
+                   │    NMEA $GPGGA / $GPRMC Over UART @ 115200    │
+                   │    Transparent GPS Replacement for Pixhawk   │
+                   └──────────────────────────────────────────────┘
+                </pre>
+            </div>
+
+            <blockquote>
+                <p><strong>Decentralized Edge localized guidance</strong>: Operating entirely without GPS reception or telemetry dependencies on Pixhawk's EKF, the system computes coordinates via local image gradients and pushes standard NMEA streams directly to the flight controller.</p>
+            </blockquote>
+
+            <h3>1.1 Concurrency Pipeline Architecture</h3>
+            <pre><code class="language-mermaid">graph TD
+    CAM[📹 Downward Camera] --&gt; MAIN[⚡ Main Process &lt;br/&gt; VO Dead-Reckoning ~30 Hz]
+    CAM --&gt; Q[📬 mp.Queue maxsize=2]
+    Q --&gt;|Drops stale frames| BG[🎯 Background Process &lt;br/&gt; Parallel Matcher ~2-5 Hz]
+    DB[(🗄️ Google Sat z=18 MBTiles)] --&gt; BG
+    BG --&gt;|SharedCorrectionBuffer &lt;br/&gt; 10x float64| MAIN
+    MAIN --&gt; NMEA[📡 NMEA UART → Pixhawk]
+    MAIN --&gt; telemetry[📊 CSV Logs / UDP Telemetry]
+</code></pre>
+            <hr />
+
+            <h2>2. Navigation State Machine</h2>
+            <p>The system transitions between three discrete states:</p>
+            
+            <pre><code class="language-mermaid">stateDiagram-v2
+    [*] --&gt; BOOT: System Initialization
+    BOOT --&gt; DR: Armed Detected &amp; Frame Received
+    DR --&gt; MAP_LOCK: Map Match Accepted (Conf ≥ 0.35, Inliers ≥ 12)
+    MAP_LOCK --&gt; DR: Lost &gt; 90 Frames (~3s @ 30Hz)
+    MAP_LOCK --&gt; MAP_LOCK: Match Accepted
+</code></pre>
+
+            <table>
+                <thead>
+                    <tr>
+                        <th>State</th>
+                        <th>HUD / Code</th>
+                        <th>Trigger / Transition</th>
+                        <th>Active Pipeline</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><strong>BOOT</strong></td>
+                        <td><code>NAV: BOOT</code> (Blue)</td>
+                        <td>Initialization</td>
+                        <td>Waiting for MAVLink armed state</td>
+                    </tr>
+                    <tr>
+                        <td><strong>DR</strong></td>
+                        <td><code>NAV: DR</code> (Cyan)</td>
+                        <td>Armed transition or Lock loss</td>
+                        <td>Lucas-Kanade Optical Flow</td>
+                    </tr>
+                    <tr>
+                        <td><strong>MAP_LOCK</strong></td>
+                        <td><code>NAV: MAP_LOCK</code> (Green)</td>
+                        <td>Successful map match</td>
+                        <td>VO anchored &amp; Kalman drift reset</td>
+                    </tr>
+                </tbody>
+            </table>
+
+            <blockquote>
+                <p><strong>Altitude Safety Gate</strong>: Map matching is locked off below <strong>20 m</strong> relative altitude (<code>--match-alt-min</code>) to prevent incorrect low-altitude matches.</p>
+            </blockquote>
+            <hr />
+
+            <h2>3. Implementation Status Dashboard</h2>
+            <p>Direct comparison of the research specifications against the active codebase:</p>
+
+            <table>
+                <thead>
+                    <tr>
+                        <th>Feature / Upgrade</th>
+                        <th>Status</th>
+                        <th>Details</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><strong>Dual-Process Pipeline</strong></td>
+                        <td><span class="status-badge status-integrated">INTEGRATED</span></td>
+                        <td>Uses <code>SharedCorrectionBuffer</code> (10 × float64) &amp; <code>maxsize=2</code> Queue.</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Video Ingest Modes</strong></td>
+                        <td><span class="status-badge status-integrated">INTEGRATED</span></td>
+                        <td>Async video streamer (live, drops frames) vs Sequential (offline).</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Grayscale Ingest</strong></td>
+                        <td><span class="status-badge status-integrated">INTEGRATED</span></td>
+                        <td>Converts BGR input to single-channel gray to speed up matching.</td>
+                    </tr>
+                    <tr>
+                        <td><strong>MBTiles TMS Coordinate Flip</strong></td>
+                        <td><span class="status-badge status-integrated">INTEGRATED</span></td>
+                        <td>Inverts coordinate via <code>y_tms = (2**zoom - 1) - tile_y</code>.</td>
+                    </tr>
+                    <tr>
+                        <td><strong>RANSAC normal validation</strong></td>
+                        <td><span class="status-badge status-integrated">INTEGRATED</span></td>
+                        <td>Filters homographies for downward normal vectors ($n[2] > 0$).</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Kalman trajectory filter</strong></td>
+                        <td><span class="status-badge status-integrated">INTEGRATED</span></td>
+                        <td>Smooths tracking coordinates and overrides state on lock.</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Region of Interest (ROI) Crop</strong></td>
+                        <td><span class="status-badge status-proposed">PROPOSED</span></td>
+                        <td>*Proposed*: Crop matrix using pitch/roll to central nadir footprint.</td>
+                    </tr>
+                    <tr>
+                        <td><strong>SE2 Planar Optical Flow</strong></td>
+                        <td><span class="status-badge status-proposed">PROPOSED</span></td>
+                        <td>*Proposed*: <code>cv2.estimateAffinePartial2D()</code> to isolate scale/rotation.</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Yaw Alignment Optimization</strong></td>
+                        <td><span class="status-badge status-proposed">PROPOSED</span></td>
+                        <td>*Proposed*: Deterministic single-pass pre-rotation of tiles to save 75% GPU.</td>
+                    </tr>
+                    <tr>
+                        <td><strong>AKAZE Fallback Upgrade</strong></td>
+                        <td><span class="status-badge status-proposed">PROPOSED</span></td>
+                        <td>*Proposed*: Replacing ORB+FLANN with AKAZE to avoid BRIEF JPEG bit-flips.</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Bootstrap Motion Gate (200m)</strong></td>
+                        <td><span class="status-badge status-proposed">PROPOSED</span></td>
+                        <td>*Proposed*: 200m bootstrap snap gate to correct early drift.</td>
+                    </tr>
+                    <tr>
+                        <td><strong>ThreadPool Parallel Matcher</strong></td>
+                        <td><span class="status-badge status-proposed">PROPOSED</span></td>
+                        <td>*Proposed*: Running SP+LG, NCC, AKAZE, Edges simultaneously.</td>
+                    </tr>
+                    <tr>
+                        <td><strong>MAVLink ARMED loop guard</strong></td>
+                        <td><span class="status-badge status-proposed">PROPOSED</span></td>
+                        <td>*Proposed*: Suspending threads until <code>MAV_MODE_FLAG_SAFETY_ARMED</code> is flagged.</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Pre-Flight Spatial Checker</strong></td>
+                        <td><span class="status-badge status-proposed">PROPOSED</span></td>
+                        <td>*Proposed*: <code>tools/check_bbox.py</code> to check seed boundaries on startup.</td>
+                    </tr>
+                </tbody>
+            </table>
+            <hr />
+
+            <h2>4. Key Method Visualizations</h2>
+            
+            <h3>4.1 Slippy vs. TMS Coordinate Layouts (INTEGRATED)</h3>
+            <div class="card">
+                <pre style="background-color: transparent !important; border: none; padding: 0 !important; margin: 0;">
+        SLIPPY (XYZ) LAYOUT                       TMS LAYOUT
+  (0,0) ┌───────► +X (East)                 +Y ┌───────► +X (East)
+        │                                   ▲  │
+        │                                   │  │
+        ▼ +Y (South)                        │  ▼ (0,0)
+                </pre>
+            </div>
+            <blockquote>
+                <p>The database queries require <strong>TMS format</strong>. Inside <a href="map_database/mbtiles_store.py">mbtiles_store.py</a>, XYZ $Y$ is converted using: <code>y_tms = (1 &lt;&lt; zoom) - 1 - y_xyz</code></p>
+            </blockquote>
+
+            <h3>4.2 Proposed Concurrency Upgrade (PROPOSED)</h3>
+            <p>Instead of evaluating algorithms sequentially, the proposed upgrade runs them in parallel:</p>
+            <pre><code class="language-mermaid">graph LR
+    Frame[Live Grayscale Frame] --&gt; TP[ThreadPoolExecutor]
+    TP --&gt; SP[GPU: SuperPoint+LightGlue &lt;br/&gt; Weight: 3.0]
+    TP --&gt; NCC[Thread 1: NCC Template &lt;br/&gt; Weight: 2.0]
+    TP --&gt; AK[Thread 2: AKAZE+FLANN &lt;br/&gt; Weight: 1.5]
+    TP --&gt; ED[Thread 3: Canny Edges &lt;br/&gt; Weight: 0.8]
+    SP &amp; NCC &amp; AK &amp; ED --&gt; GATE[Ensemble Voter &amp; Gate]
+    GATE --&gt; LOCK[Fused Absolute Coordinate]
+</code></pre>
+
+            <h3>4.3 Proposed ROI Ingest Crop (PROPOSED)</h3>
+            <div class="card">
+                <pre style="background-color: transparent !important; border: none; padding: 0 !important; margin: 0;">
+  Original Frame (640x480)
+  ┌──────────────────────────────────────────────┐
+  │   Radial lens distortion / perspective tilt  │
+  │        ┌────────────────────────────┐        │
+  │        │  Dynamic Crop Area         │        │
+  │        │   central nadir footprint  │        │
+  │        │   (stabilized by IMU)      │        │
+  │        └────────────────────────────┘        │
+  │                                              │
+  └──────────────────────────────────────────────┘
+                </pre>
+            </div>
+            <hr />
+
+            <h2>5. Visual Odometry Drift Analysis (2D LK Baseline)</h2>
+            <p>Below is a benchmark showing error accumulation under pure 2D LK dead-reckoning (without map locks or SE2 looming compensation):</p>
+            
+            <div class="card">
+                <pre style="background-color: transparent !important; border: none; padding: 0 !important; margin: 0; font-family: monospace;">
+Error (m)
+  140 ┼                                      * (129.45m)
+  120 ┼                                                 * (102.59m)
+  100 ┼
+   80 ┼
+   60 ┼                       * (58.18m)
+   40 ┼
+   20 ┼             * (21.06m)
+    0 ┼──* (0m)
+      └──┼──────────┼─────────┼──────────────┼──────────┼───► Time
+         0s        18s       38s            153s       308s
+                </pre>
+            </div>
+            <ul>
+                <li><strong>0s</strong> (Frame 1): Starting point, error is <strong>0.00 m</strong>.</li>
+                <li><strong>18s</strong> (Frame 567): Climb phase, looming errors accumulate -> <strong>21.06 m</strong> error.</li>
+                <li><strong>38s</strong> (Frame 1147): Extended VO tracking without locks -> <strong>58.18 m</strong> error.</li>
+                <li><strong>153s</strong> (Frame 4627): Peak accumulated error -> <strong>129.45 m</strong> error.</li>
+                <li><strong>308s</strong> (Frame 9267): Return-to-home path -> <strong>102.59 m</strong> error.</li>
+            </ul>
+            <h2>6. Error Progression &amp; Accuracy Improvements</h2>
+            <p>Over the course of development and tuning, the system's positional accuracy has improved dramatically from several kilometers of error down to sub-50-meter accuracy.</p>
+
+            <h3>6.1 Phase 1: High Initial Error ( &gt; 5 km)</h3>
+            <ul>
+                <li><strong>Log File:</strong> <code>flight_20260616_142250.html</code></li>
+                <li><strong>Max Error:</strong> ~7.5 km (7514.11 m)</li>
+                <li><strong>Cause:</strong> Initially, the system suffered from unbounded drift in the Visual Odometry (VO) due to lack of altitude compensation and scale factor errors. Without successful map locking, the dead-reckoning trajectory diverged rapidly.</li>
+                <li><strong>Snapshot / Flight Path:</strong> Check <code>flight_20260616_142250.html</code> for the flight path visualization demonstrating the diverging trajectory.</li>
+            </ul>
+
+            <h3>6.2 Phase 2: Moderate Error (~1 km - 2 km)</h3>
+            <ul>
+                <li><strong>Log File:</strong> <code>chiayi_test_run_fixed.html</code> / <code>flight_20260617_001848.html</code></li>
+                <li><strong>Max Error:</strong> ~1.9 km (1896 - 1990 m)</li>
+                <li><strong>Cause:</strong> After integrating basic SuperPoint+LightGlue map matching, the error was bounded, but infrequent map locks (due to strict thresholding and single-scale matching) caused the VO to accumulate drift between successful anchors.</li>
+                <li><strong>Snapshot / Flight Path:</strong> Check <code>chiayi_test_run_fixed.html</code> for the flight path visualization showing partial corrections but large drift segments.</li>
+            </ul>
+
+            <h3>6.3 Phase 3: High Precision ( &lt; 50 m )</h3>
+            <ul>
+                <li><strong>Log File:</strong> <code>flight_20260624_090900.html</code> / <code>benchmark_20260624_004940_fov70_vo.html</code></li>
+                <li><strong>Max Error:</strong> ~22.50 m - 23.07 m</li>
+                <li><strong>Cause:</strong> With the introduction of multi-scale database search, robust RANSAC normal validation, Kalman trajectory filtering, and dynamic FoV handling, the system can continuously anchor the VO track to the map. The error is now consistently bounded below 50m, even during extended GNSS-denied segments.</li>
+                <li><strong>Snapshot / Flight Path:</strong> Check <code>flight_20260624_090900.html</code> for the final optimized flight path visualization demonstrating tight tracking against ground truth.</li>
+            </ul>
+            <hr />
+
+            <h2>7. Running the System</h2>
+            <h3>7.1 Setup</h3>
+            <pre><code class="language-bash">cd UAV-GNSS
+python3 -m venv .venv-gnss && source .venv-gnss/bin/activate
+pip install -r requirements.txt
+</code></pre>
+
+            <h3>7.2 Execution Commands</h3>
+            <pre><code class="language-bash"># Deterministic Offline Video Testing
+python main.py --source VIDEO.mkv --srt TELEM.srt --db map.mbtiles --display --export-html
+
+# Live Camera Mode on Companion Computer
+python main.py --source 0 --db map.mbtiles --serial /dev/ttyUSB0 --seed-lat 23.724 --seed-lon 120.374
+</code></pre>
+            <hr />
+
+            <h2>8. Module Directory Reference</h2>
+            <pre><code>UAV-GNSS/
+├── main.py                          ← Orchestrator (live/offline)
+├── config.py                        ← Constants (crop, thresholds, ports)
+├── pipeline_diagram.drawio          ← Architecture drawing
+│
+├── vision_pipeline/                 ← Core Algorithms
+│   ├── camera_model.py              ← CameraTransform projection [INTEGRATED]
+│   ├── visual_odometry.py           ← LK optical flow [INTEGRATED]
+│   ├── superpoint_matcher.py        ← SuperPoint extractor [INTEGRATED]
+│   ├── multi_db_search.py           ← Search coordinator [INTEGRATED]
+│   ├── composite_matcher.py         ← Parallel fallback matcher [INTEGRATED]
+│   ├── homography.py                ← RANSAC homography checker [INTEGRATED]
+│   └── preprocessor.py              ← Dynamic crop / mask [INTEGRATED]
+│
+├── map_database/                    ← MBTiles SQLite reader &amp; Math
+├── nmea_output/                     ← Serial injection to Pixhawk
+└── tools/                           ← DB builders &amp; verification utilities
+</code></pre>
+        </article>
+    </div>
+
+    <button class="back-to-top" id="scrollTopBtn" title="Go to top">
+        ↑
+    </button>
+
+    <!-- Mermaid.js for rendering diagrams -->
+    <script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+    <script>
+        mermaid.initialize({
+            startOnLoad: true,
+            theme: 'dark',
+            securityLevel: 'loose'
+        });
+    </script>
+
+    <!-- PrismJS for syntax highlighting -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-core.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/plugins/autoloader/prism-autoloader.min.js"></script>
+
+    <script>
+        // Theme switching logic
+        const themeToggle = document.getElementById('themeToggle');
+        const body = document.body;
+
+        // Auto-detect theme preference
+        if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
+            body.classList.add('light-theme');
+            mermaid.initialize({ theme: 'default' });
+        }
+
+        themeToggle.addEventListener('click', () => {
+            body.classList.toggle('light-theme');
+            const isLight = body.classList.contains('light-theme');
+            mermaid.initialize({ theme: isLight ? 'default' : 'dark' });
+        });
+
+        // Scroll to top button
+        const scrollTopBtn = document.getElementById('scrollTopBtn');
+        window.onscroll = function() {
+            if (document.body.scrollTop > 300 || document.documentElement.scrollTop > 300) {
+                scrollTopBtn.classList.add('visible');
+            } else {
+                scrollTopBtn.classList.remove('visible');
+            }
+        };
+
+        scrollTopBtn.addEventListener('click', () => {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+
+        // Post-process markdown-it-py output for PrismJS syntax highlighting
+        document.querySelectorAll('pre code').forEach((block) => {
+            const classes = block.className.split(' ');
+            const langClass = classes.find(c => c.startsWith('language-'));
+            if (langClass) {
+                const lang = langClass.replace('language-', '');
+                block.className = `language-${lang}`;
+            }
+        });
+    </script>
+</body>
+</html>

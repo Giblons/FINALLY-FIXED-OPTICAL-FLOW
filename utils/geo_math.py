@@ -21,7 +21,7 @@ EARTH_RADIUS_M: float = 6_371_000.0
 # Altitude ↔ Ground Coverage
 # --------------------------------------------------------------------------
 
-def altitude_to_ground_width_m(altitude_m: float, fov_deg: float) -> float:
+def altitude_to_ground_width_m(altitude_m: float) -> float:
     """
     Estimate the ground width (metres) visible in the camera frame.
 
@@ -29,29 +29,30 @@ def altitude_to_ground_width_m(altitude_m: float, fov_deg: float) -> float:
 
     Args:
         altitude_m: AGL altitude in metres.
-        fov_deg:    Camera horizontal field of view in degrees.
+
 
     Returns:
         Ground width in metres.
     """
-    return 2.0 * altitude_m * math.tan(math.radians(fov_deg / 2.0))
+    import config
+    return config.ground_width_m(altitude_m)
 
 
 def altitude_to_gsd_m(
-    altitude_m: float, fov_deg: float, image_width_px: int
+    altitude_m: float, image_width_px: int
 ) -> float:
     """
     Compute Ground Sample Distance (metres per pixel) from altitude.
 
     Args:
         altitude_m:     AGL altitude in metres.
-        fov_deg:        Camera horizontal FOV in degrees.
+
         image_width_px: Camera image width in pixels.
 
     Returns:
         GSD in metres per pixel.
     """
-    ground_width = altitude_to_ground_width_m(altitude_m, fov_deg)
+    ground_width = altitude_to_ground_width_m(altitude_m)
     return ground_width / image_width_px
 
 

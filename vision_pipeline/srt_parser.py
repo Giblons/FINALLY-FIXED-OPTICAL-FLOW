@@ -83,7 +83,7 @@ class SRTTelemetrySource:
             try:
                 start_ms = self._parse_time_to_ms(time_match.group(1))
                 end_ms = self._parse_time_to_ms(time_match.group(2))
-                timestamp_ms = start_ms
+                timestamp_ms = (start_ms + end_ms) / 2.0
             except Exception as e:
                 logger.debug("Failed to parse time range in SRT block: %s", e)
                 continue
@@ -300,7 +300,7 @@ class SRTTelemetrySource:
         if not self.entries:
             return None
 
-        timestamps = [e.start_ms for e in self.entries]
+        timestamps = [e.timestamp_ms for e in self.entries]
         idx = bisect.bisect_left(timestamps, ts_ms)
 
         if idx == 0:
@@ -313,11 +313,11 @@ class SRTTelemetrySource:
         e1 = self.entries[idx - 1]
         e2 = self.entries[idx]
 
-        span = e2.start_ms - e1.start_ms
+        span = e2.timestamp_ms - e1.timestamp_ms
         if span <= 0:
             t = 0.0
         else:
-            t = (ts_ms - e1.start_ms) / span
+            t = (ts_ms - e1.timestamp_ms) / span
             t = max(0.0, min(1.0, t))
 
         lat = e1.lat + t * (e2.lat - e1.lat)

@@ -40,6 +40,16 @@ from map_database.tile_math import haversine_distance_m
 logger = logging.getLogger(__name__)
 
 
+def _bearing_diff_deg(bearing_a: float, bearing_b: float) -> float:
+    """Signed smallest difference bearing_a - bearing_b in degrees."""
+    return ((bearing_a - bearing_b + 180.0) % 360.0) - 180.0
+
+
+def _ned_bearing_deg(north_m: float, east_m: float) -> float:
+    """Bearing in degrees from north (0–360) for an NED displacement."""
+    return math.degrees(math.atan2(east_m, north_m)) % 360.0
+
+
 class VisualOdometry:
     """
     Visual Odometry estimator using Lucas-Kanade Optical Flow (KLT).
@@ -121,12 +131,24 @@ class VisualOdometry:
 
         # Previous SRT heading for yaw-rate de-rotation of optical flow
         self._prev_heading_deg: Optional[float] = None
+        self._prev_altitude_m: Optional[float] = None
 
         # --- Camera intrinsic matrix (initialized on first frame) ---
         self.K: Optional[np.ndarray] = None
 
         # --- CUDA optical flow state ---
         self.gpu_prev_pts: Optional[np.ndarray] = None
+
+    @staticmethod
+    def _valid_track_points(pts: Optional[np.ndarray]) -> bool:
+        """True if pts is a non-empty float32 array suitable for calcOpticalFlowPyrLK."""
+        if pts is None:
+            return False
+        try:
+            arr = np.asarray(pts, dtype=np.float32)
+            return arr.ndim >= 2 and arr.shape[0] >= 6 and arr.shape[-1] == 2
+        except (TypeError, ValueError):
+            return False
 
     def update_attitude(self, pitch_deg: Optional[float], roll_deg: Optional[float]) -> None:
         """Update pitch and roll angles (in degrees) for perspective un-rotation."""
@@ -271,7 +293,12 @@ class VisualOdometry:
             gray = cv2.warpPerspective(gray, H, (w, h))
 
         # If this is the first frame, initialize features and return current position
-        if self.prev_gray is None or self.prev_pts is None or len(self.prev_pts) < self.min_features:
+        if (
+            self.prev_gray is None
+            or self.prev_pts is None
+            or not self._valid_track_points(self.prev_pts)
+            or len(self.prev_pts) < self.min_features
+        ):
             self.prev_gray = gray
             self.prev_frame_gray = gray.copy()
             # Optimize goodFeaturesToTrack by strictly enforcing a larger minDistance to spread points
@@ -281,72 +308,74 @@ class VisualOdometry:
             self.prev_timestamp_us = timestamp_us
             self.visual_alt_m = max(5.0, min(500.0, altitude_m))
             self.visual_heading_deg = heading_deg % 360.0
+            self._prev_altitude_m = altitude_m
             return (self.current_lat, self.current_lon) if self.current_lat is not None else None
 
-        # Calculate optical flow
-        dx_px, dy_px = 0.0, 0.0
-        good_new = None
-        good_old = None
+        # Lucas-Kanade optical flow + mean translation (proven on Jun 24 benchmarks)
+        dx_px = dy_px = 0.0
+        climb_rate_mps = 0.0
+        if self._prev_altitude_m is not None and dt_s is not None and dt_s > 0:
+            climb_rate_mps = (altitude_m - self._prev_altitude_m) / dt_s
+        elif (
+            self._prev_altitude_m is not None
+            and timestamp_us is not None
+            and self.prev_timestamp_us is not None
+        ):
+            loom_dt = (timestamp_us - self.prev_timestamp_us) / 1_000_000.0
+            if 0 < loom_dt < 2.0:
+                climb_rate_mps = (altitude_m - self._prev_altitude_m) / loom_dt
+
         try:
-            next_pts, status, err = cv2.calcOpticalFlowPyrLK(
-                self.prev_gray, gray, self.prev_pts, None, **self.lk_params
+            next_pts, status, _ = cv2.calcOpticalFlowPyrLK(
+                self.prev_gray, gray, self.prev_pts, None, **self.lk_params,
             )
-            
-            good_new = next_pts[status == 1]
-            good_old = self.prev_pts[status == 1]
-
-            if len(good_new) > 0:
-                # Update tracking features
-                self.prev_pts = good_new.reshape(-1, 1, 2)
-            else:
+            if next_pts is None or status is None:
                 self.prev_pts = None
-        except cv2.error as e:
-            logger.warning("VisualOdometry: OpenCV optical flow error: %s", e)
-            self.prev_pts = None
+                self.prev_timestamp_us = timestamp_us
+                return None
 
-        # Remove yaw-rate rotation from flow (turn-induced false translation)
-        if good_old is not None and good_new is not None and len(good_old) > 0:
+            good_new = next_pts[status.ravel() == 1]
+            good_old = self.prev_pts[status.ravel() == 1]
+
+            if len(good_new) < 6:
+                self.prev_pts = None
+                self.prev_timestamp_us = timestamp_us
+                return None
+
+            self.prev_pts = good_new.reshape(-1, 1, 2)
+
             good_old, good_new = self._derotate_flow_for_yaw(
                 good_old, good_new, heading_deg, gray.shape,
             )
 
-        # Store previous altitude
-        prev_alt = self.visual_alt_m if hasattr(self, "visual_alt_m") and self.visual_alt_m is not None else altitude_m
+            if abs(climb_rate_mps) > 0.05:
+                import config as _cfg
+                focal_px = _cfg.horizontal_focal_length_px(w, self.fov)
+                loom_dt_s = dt_s if dt_s and dt_s > 0 else 1.0 / 30.0
+                good_new_corr = self.subtract_looming_divergence(
+                    good_old.reshape(-1, 1, 2),
+                    good_new.reshape(-1, 1, 2),
+                    climb_rate_mps,
+                    altitude_m,
+                    focal_px,
+                    (w / 2.0, h / 2.0),
+                    dt_s=loom_dt_s,
+                )
+                good_new = good_new_corr.reshape(-1, 1, 2)
 
-        # ── FIX 2: Visual Heading & Scale Estimation ─────────────────────
-        # Also compute rigorous camera translation decoupled from altitude scaling
-
-        # ── FIX 4: Looming divergence compensation ───────────────────────
-        # During climb/descent, features expand/contract radially from
-        # principal point. Subtract this before computing displacement.
-        if good_old is not None and good_new is not None and len(good_old) > 0:
-            # Compute actual dt from SRT timestamps (NOT 1/fps)
-            loom_dt_s = 1.0 / 30.0  # fallback
-            if timestamp_us is not None and self.prev_timestamp_us is not None:
-                dt_us = timestamp_us - self.prev_timestamp_us
-                if 0 < dt_us < 2_000_000:  # sanity: < 2 seconds
-                    loom_dt_s = dt_us / 1_000_000.0
-
-            # Compute dz_dt from altitude change
-            dz_dt = (altitude_m - prev_alt) / loom_dt_s if loom_dt_s > 0 else 0.0
-
-            h_l, w_l = gray.shape[:2]
-            cx_l, cy_l = w_l / 2.0, h_l / 2.0
-            good_new_reshaped = good_new.reshape(-1, 1, 2)
-            good_old_reshaped = good_old.reshape(-1, 1, 2)
-            good_new_corrected = self.subtract_looming_divergence(
-                good_old_reshaped, good_new_reshaped,
-                dz_dt, altitude_m, 0.0, (cx_l, cy_l),
-                dt_s=loom_dt_s,
-            )
-            good_new = good_new_corrected.reshape(-1, 2)
-
-        dx_px, dy_px = self._mean_pixel_flow(good_old, good_new)
-
-        # Fallback: raw mean flow when too few points for robust stats
-        if dx_px == 0.0 and dy_px == 0.0 and good_new is not None and len(good_new) > 0:
             flow = good_new.reshape(-1, 2) - good_old.reshape(-1, 2)
-            dx_px, dy_px = float(np.mean(flow[:, 0])), float(np.mean(flow[:, 1]))
+            dx_px = float(np.mean(flow[:, 0]))
+            dy_px = float(np.mean(flow[:, 1]))
+
+        except cv2.error as e:
+            logger.warning("VisualOdometry: OpenCV optical flow error: %s", e)
+            self.prev_pts = None
+            self.prev_timestamp_us = timestamp_us
+            return None
+
+        tx_px = dx_px
+        ty_px = dy_px
+        affine_scale = 1.0
 
         # SRT/Pixhawk heading only — never estimate yaw from the image
         self.visual_alt_m = max(5.0, min(500.0, altitude_m))
@@ -354,7 +383,7 @@ class VisualOdometry:
         effective_alt = self.visual_alt_m
 
         # Redetect if trackable points dropped too low
-        if self.prev_pts is None or len(self.prev_pts) < self.min_features:
+        if self.prev_pts is None or not self._valid_track_points(self.prev_pts) or len(self.prev_pts) < self.min_features:
             # Optimize goodFeaturesToTrack by strictly enforcing a larger minDistance to spread points
             self.prev_pts = cv2.goodFeaturesToTrack(
                 gray, maxCorners=self.max_features, qualityLevel=0.01, minDistance=25
@@ -370,18 +399,16 @@ class VisualOdometry:
 
         # --- Fast loop: GSD → metres → NED (translation only, SRT heading) ---
         h_px, w_px = gray.shape[:2]
-        f_x = (w_px / 2.0) / math.tan(math.radians(self.fov / 2.0))
+        import config as app_config
         if scale_mpp is not None:
             gsd = scale_mpp
         else:
-            sensor_width_mm = 2.0 * f_x * 0.001  # normalised; cancels in GSD ratio
-            gsd = (effective_alt * sensor_width_mm) / (f_x * w_px)
-            if gsd <= 0.0:
-                half_fov_rad = math.radians(self.fov / 2.0)
-                gsd = (2.0 * effective_alt * math.tan(half_fov_rad)) / w_px
+            gsd = app_config.ground_gsd_m_per_px(
+                effective_alt, w_px, self.fov,
+            )
 
-        dx_m = -dx_px * gsd
-        dy_m = dy_px * gsd
+        dx_m = -tx_px * gsd
+        dy_m = ty_px * gsd
 
         curr_pitch_rad = math.radians(self.pitch_deg)
         curr_roll_rad = math.radians(self.roll_deg)
@@ -395,8 +422,8 @@ class VisualOdometry:
         # Pitched camera: forward motion dominates image Y; scale GSD to ground plane
         pitch_abs = abs(self.pitch_deg)
         gsd_ground = gsd / max(math.cos(curr_pitch_rad), 0.55)
-        forward_m = -dy_px * gsd_ground
-        lateral_m = -dx_px * gsd_ground
+        forward_m = -ty_px * gsd_ground
+        lateral_m = -tx_px * gsd_ground
         if pitch_abs > 5.0:
             dx_m = lateral_m
             dy_m = forward_m
@@ -407,52 +434,139 @@ class VisualOdometry:
         disp_y_m = d_north
         disp_x_m = d_east
 
-        # --- Sudden jump verification (velocity-aware cap) ---
+        # --- Speed-aware clamp (climb / cruise / ground) ---
         displacement_m = math.sqrt(disp_x_m**2 + disp_y_m**2)
 
-        from config import VO_MAX_DISPLACEMENT_M, VO_MIN_GS_MPS, VO_SPEED_CLAMP_FACTOR
+        from config import (
+            MIN_MATCHING_ALTITUDE_M,
+            VO_MAX_DISPLACEMENT_M,
+            VO_MAX_HEADING_MISMATCH_DEG,
+            VO_LOW_ALT_HEADING_MISMATCH_DEG,
+            VO_MIN_GS_MPS,
+            VO_SPEED_FLOOR_MIN_EXPECTED_M,
+            VO_SPEED_FLOOR_RATIO_GROUND,
+            VO_SPEED_FLOOR_RATIO_CRUISE,
+            VO_SPEED_CEILING_RATIO_CRUISE,
+            VO_SPEED_CLAMP_FACTOR_GROUND,
+            VO_SPEED_CLAMP_FACTOR_CRUISE,
+            VO_SPEED_CLAMP_FACTOR,
+            VO_CRUISE_ALT_M,
+            VO_CRUISE_MIN_GS_MPS,
+            VO_CLIMB_VERT_RATE_MPS,
+            VO_CLIMB_CLAMP_FACTOR,
+            VO_CLIMB_SPEED_FLOOR_RATIO,
+            VO_AIRSPEED_CAP_MIN_GS_MPS,
+        )
 
-        # SRT GS is ~0 during vertical climb; use airspeed for motion cap when GS is stale
+        climb_rate_mps = 0.0
+        if self._prev_altitude_m is not None and dt_s is not None and dt_s > 0.0:
+            climb_rate_mps = (altitude_m - self._prev_altitude_m) / dt_s
+        is_climb = abs(climb_rate_mps) >= VO_CLIMB_VERT_RATE_MPS
+        self._prev_altitude_m = altitude_m
+
+        # During climb: ground speed only (airspeed ≠ horizontal track).
         speed_ms = ground_speed_ms
-        if air_speed_ms is not None:
-            if speed_ms is None or speed_ms < 1.0:
+        if not is_climb and air_speed_ms is not None:
+            if speed_ms is None or speed_ms < VO_AIRSPEED_CAP_MIN_GS_MPS:
                 speed_ms = air_speed_ms
             else:
                 speed_ms = max(speed_ms, air_speed_ms)
 
-        # Freeze VO when aircraft is on ground / hovering (GS ≈ 0 from SRT)
-        if speed_ms is not None and speed_ms < VO_MIN_GS_MPS:
+        # Freeze on ground / hover — but NOT during climb (GS≈0 while ascending is normal).
+        if (
+            not is_climb
+            and speed_ms is not None
+            and speed_ms < VO_MIN_GS_MPS
+        ):
             self.prev_timestamp_us = timestamp_us
             return self.current_lat, self.current_lon
 
-        # Clamp displacement to physically plausible step from reported speed
+        expected_step: Optional[float] = None
+        max_step_m: Optional[float] = None
+
+        is_cruise = (
+            not is_climb
+            and effective_alt >= VO_CRUISE_ALT_M
+            and speed_ms is not None
+            and speed_ms >= VO_CRUISE_MIN_GS_MPS
+        )
+        if is_climb:
+            floor_ratio = VO_CLIMB_SPEED_FLOOR_RATIO
+            clamp_factor = VO_CLIMB_CLAMP_FACTOR
+        elif is_cruise:
+            floor_ratio = VO_SPEED_FLOOR_RATIO_CRUISE
+            clamp_factor = VO_SPEED_CLAMP_FACTOR_CRUISE
+        else:
+            floor_ratio = VO_SPEED_FLOOR_RATIO_GROUND
+            clamp_factor = VO_SPEED_CLAMP_FACTOR_GROUND
+
         if speed_ms is not None and dt_s is not None and dt_s > 0.0:
             expected_step = speed_ms * dt_s
-            # Flow often under-reports on pitched camera / low texture — floor from hardware speed
-            if expected_step > 0.08 and displacement_m < expected_step * 0.40:
+            max_step_m = expected_step * clamp_factor
+            if (
+                floor_ratio > 0.0
+                and expected_step > VO_SPEED_FLOOR_MIN_EXPECTED_M
+                and displacement_m < expected_step * floor_ratio
+            ):
                 disp_x_m = expected_step * math.sin(heading_rad)
                 disp_y_m = expected_step * math.cos(heading_rad)
                 displacement_m = expected_step
-            max_step_m = expected_step * VO_SPEED_CLAMP_FACTOR
-            if max_step_m > 0.05 and displacement_m > max_step_m:
-                scale = max_step_m / displacement_m
-                disp_x_m *= scale
-                disp_y_m *= scale
+            if (
+                is_cruise
+                and expected_step > VO_SPEED_FLOOR_MIN_EXPECTED_M
+                and displacement_m > expected_step * VO_SPEED_CEILING_RATIO_CRUISE
+            ):
+                ceiling_m = expected_step * VO_SPEED_CEILING_RATIO_CRUISE
+                scale_ceil = ceiling_m / displacement_m
+                disp_x_m *= scale_ceil
+                disp_y_m *= scale_ceil
+                displacement_m = ceiling_m
+            if max_step_m is not None and displacement_m > max_step_m:
+                scale_clamp = max_step_m / displacement_m
+                disp_x_m *= scale_clamp
+                disp_y_m *= scale_clamp
                 displacement_m = max_step_m
 
-        # Diagnostic logging for first 30 frames
+        if displacement_m > 1e-6:
+            step_bearing = _ned_bearing_deg(disp_y_m, disp_x_m)
+            mismatch_thresh = VO_MAX_HEADING_MISMATCH_DEG
+            if effective_alt < MIN_MATCHING_ALTITUDE_M:
+                mismatch_thresh = VO_LOW_ALT_HEADING_MISMATCH_DEG
+            bear_diff = _bearing_diff_deg(step_bearing, effective_heading)
+            if abs(bear_diff) > mismatch_thresh:
+                if (
+                    not is_climb
+                    and expected_step is not None
+                    and expected_step > VO_SPEED_FLOOR_MIN_EXPECTED_M
+                ):
+                    disp_x_m = expected_step * math.sin(heading_rad)
+                    disp_y_m = expected_step * math.cos(heading_rad)
+                    displacement_m = expected_step
+                else:
+                    logger.debug(
+                        "VO heading mismatch (step=%.0f° hdg=%.0f° Δ=%.0f°) — hold",
+                        step_bearing, effective_heading, bear_diff,
+                    )
+                    self.prev_timestamp_us = timestamp_us
+                    return self.current_lat, self.current_lon
+
         if self._frame_count < 30:
             logger.info(
-                "[VO-DIAG] frame=%d dx_px=%.2f dy_px=%.2f disp_m=%.4f alt=%.1f",
-                self._frame_count, dx_px, dy_px, displacement_m, effective_alt,
+                "[VO-DIAG] frame=%d tx_px=%.2f ty_px=%.2f disp_m=%.4f alt=%.1f climb=%s",
+                self._frame_count, tx_px, ty_px, displacement_m, effective_alt,
+                is_climb,
             )
 
-        from config import VO_MAX_DISPLACEMENT_M
-        if displacement_m > VO_MAX_DISPLACEMENT_M:
+        sudden_jump_cap = VO_MAX_DISPLACEMENT_M
+        if speed_ms is not None and dt_s is not None and dt_s > 0.0:
+            sudden_jump_cap = min(
+                VO_MAX_DISPLACEMENT_M,
+                max(speed_ms * dt_s * clamp_factor * 4.0, 0.005),
+            )
+        if displacement_m > sudden_jump_cap:
             logger.warning(
-                "VisualOdometry: SUDDEN JUMP DETECTED! displacement=%.2f m (cap=%.1f m). "
-                "Resetting features and ignoring displacement to prevent tracking drift.",
-                displacement_m, VO_MAX_DISPLACEMENT_M,
+                "VisualOdometry: jump %.2f m > cap %.3f m — ignore frame",
+                displacement_m, sudden_jump_cap,
             )
             self.prev_pts = None
             self.prev_timestamp_us = timestamp_us
@@ -498,9 +612,9 @@ class VisualOdometry:
         self.prev_timestamp_us = timestamp_us
 
         logger.debug(
-            "VisualOdometry: Flow=(%.1f, %.1f)px Heading=%.1f deg "
+            "VisualOdometry: Flow=(%.1f, %.1f)px scale=%.3f Heading=%.1f deg "
             "disp=(%.1fm, %.1fm) -> position=(%.6f, %.6f)",
-            dx_px, dy_px, effective_heading, disp_x_m, disp_y_m,
+            tx_px, ty_px, affine_scale, effective_heading, disp_x_m, disp_y_m,
             self.current_lat, self.current_lon
         )
 

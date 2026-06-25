@@ -69,15 +69,15 @@ class DepthEstimator:
                 self.depth_model = None
         return False
 
-    def estimate_scale(self, frame_bgr: np.ndarray, alt_m: float, fov_deg: float) -> float:
+    def estimate_scale(self, frame_bgr: np.ndarray, alt_m: float) -> float:
         """
         Returns metres_per_pixel for the current frame.
         Falls back to geometric estimate if model not loaded:
           fallback = (2 * alt_m * tan(fov_rad/2)) / frame_width
         """
         h, w = frame_bgr.shape[:2]
-        fov_rad = math.radians(fov_deg)
-        fallback = (2.0 * alt_m * math.tan(fov_rad / 2.0)) / w
+        import config
+        fallback = config.ground_gsd_m_per_px(alt_m, w)
 
         if self.pipe is None:
             return fallback

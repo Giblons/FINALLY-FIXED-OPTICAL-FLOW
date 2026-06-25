@@ -309,6 +309,9 @@ def matcher_process_worker(
     from vision_pipeline.homography import HomographyDecomposer
 
     logger.info("[MATCHER] Process started. DB paths: %s", db_paths)
+
+    import config as app_config
+    app_config.current_fov = camera_fov
     
     # Initialize database connections for this process
     stores = load_databases(db_paths)
@@ -326,10 +329,9 @@ def matcher_process_worker(
     )
     searcher.seed(seed_lat, seed_lon)
 
-    # Initialize homography decomposer (Fix 1)
+    # Initialize homography decomposer (FOV via config.current_fov set above)
     decomposer = HomographyDecomposer(
         zoom=zoom_level,
-        camera_fov_deg=camera_fov,
         image_width=camera_w,
         image_height=camera_h,
     )

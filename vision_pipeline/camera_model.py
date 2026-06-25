@@ -154,9 +154,8 @@ class UAVCameraModel:
 
     def __init__(
         self,
-        fov_deg: float = 104.0,
-        image_w: int = 1280,
-        image_h: int = 720,
+        image_w: int = 640,
+        image_h: int = 480,
         tilt_deg: float = 0.0,  # 0 = nadir (looking straight down)
         dem_path: Optional[str] = None,
     ) -> None:
@@ -164,13 +163,11 @@ class UAVCameraModel:
         Initialize camera with known intrinsics.
 
         Args:
-            fov_deg:  Horizontal field of view in degrees.
             image_w:  Image width in pixels.
             image_h:  Image height in pixels.
             tilt_deg: Static camera tilt (0 = straight down).
             dem_path: Optional DEM file path for terrain raycast.
         """
-        self._fov_deg = fov_deg
         self._image_w = image_w
         self._image_h = image_h
         self._tilt_deg = tilt_deg
@@ -187,12 +184,6 @@ class UAVCameraModel:
         self._calib_w = K_CALIBRATION_WIDTH
         self._calib_h = K_CALIBRATION_HEIGHT
         self._k_rescaled = False  # Log diagnostic on first rescale only
-        self._calib_focal_px = (self._calib_w / 2.0) / math.tan(math.radians(fov_deg / 2.0))
-        self.K = np.array([
-            [self._calib_focal_px, 0.0, self._calib_w / 2.0],
-            [0.0, self._calib_focal_px, self._calib_h / 2.0],
-            [0.0, 0.0, 1.0],
-        ], dtype=np.float32)
 
         # Vision-only pose state (replaces TelemetryBuffer for navigation)
         self.vision_pose = VisionPoseState()
@@ -202,7 +193,7 @@ class UAVCameraModel:
 
         if HAS_CAMERATRANSFORM:
             # Calculate focal length from FOV using CALIBRATION resolution
-            focal_px = self._calib_focal_px
+            focal_px = self.calib_focal_px
 
             self._cam = ct.Camera(
                 ct.RectilinearProjection(
@@ -218,14 +209,54 @@ class UAVCameraModel:
             )
             logger.info(
                 "UAVCameraModel initialized with cameratransform: "
-                "FOV=%.1f° focal=%.1fpx calib=%dx%d tilt=%.1f°",
-                fov_deg, focal_px, self._calib_w, self._calib_h, tilt_deg,
+                "focal=%.1fpx calib=%dx%d tilt=%.1f°",
+                focal_px, self._calib_w, self._calib_h, tilt_deg,
             )
         else:
             logger.warning(
                 "cameratransform not available — falling back to flat-earth GSD. "
                 "Install with: pip install cameratransform"
             )
+
+    def refresh_intrinsics(self) -> None:
+        """Rebuild intrinsics after config.current_fov changes (per-run FOV sweep)."""
+        if HAS_CAMERATRANSFORM:
+            focal_px = self.calib_focal_px
+            self._cam = ct.Camera(
+                ct.RectilinearProjection(
+                    focallength_px=focal_px,
+                    image=(self._calib_w, self._calib_h),
+                ),
+                ct.SpatialOrientation(
+                    elevation_m=100.0,
+                    tilt_deg=self._tilt_deg,
+                    heading_deg=0.0,
+                    roll_deg=0.0,
+                ),
+            )
+            logger.info(
+                "UAVCameraModel intrinsics refreshed: focal=%.1fpx FOV=%.1f°",
+                focal_px, self.fov_deg,
+            )
+
+    @property
+    def fov_deg(self) -> float:
+        import config
+        return config.current_fov
+
+    @property
+    def calib_focal_px(self) -> float:
+        import config
+        return config.horizontal_focal_length_px(self._calib_w)
+
+    @property
+    def K(self) -> np.ndarray:
+        focal = self.calib_focal_px
+        return np.array([
+            [focal, 0.0, self._calib_w / 2.0],
+            [0.0, focal, self._calib_h / 2.0],
+            [0.0, 0.0, 1.0],
+        ], dtype=np.float32)
 
     @property
     def is_available(self) -> bool:
@@ -266,7 +297,7 @@ class UAVCameraModel:
         s_uniform = min(sx, sy)  # Isotropic: preserve FOV geometry
 
         # Compute rescaled focal length from calibration focal length
-        runtime_focal_px = self._calib_focal_px * s_uniform
+        runtime_focal_px = self.calib_focal_px * s_uniform
 
         self._image_w = new_w
         self._image_h = new_h
@@ -279,7 +310,7 @@ class UAVCameraModel:
                 "calib_focal=%.2f → runtime_focal=%.2f",
                 self._calib_w, self._calib_h, new_w, new_h,
                 sx, sy, s_uniform, sx * sy,
-                self._calib_focal_px, runtime_focal_px,
+                self.calib_focal_px, runtime_focal_px,
             )
             if abs(sx * sy - 4.9) < 1.0:
                 logger.warning(
@@ -419,8 +450,8 @@ class UAVCameraModel:
         if self._current_lat is None or self._current_lon is None:
             return None
 
-        half_fov_rad = math.radians(self._fov_deg / 2.0)
-        ground_width_m = 2.0 * self._current_alt * math.tan(half_fov_rad)
+        import config
+        ground_width_m = config.ground_width_m(self._current_alt)
         gsd = ground_width_m / self._image_w
 
         # Pixel offset from image center

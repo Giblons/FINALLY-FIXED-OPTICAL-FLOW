@@ -143,7 +143,26 @@ SEARCH_VO_CENTER_MAX_LOST_FRAMES: int = 30
 MAP_LOCK_HOLD_FRAMES: int = 90
 
 # Clamp VO step to ground_speed * dt * factor (prevents GSD overshoot).
-VO_SPEED_CLAMP_FACTOR: float = 1.25
+VO_SPEED_CLAMP_FACTOR: float = 1.25  # legacy alias → VO_SPEED_CLAMP_FACTOR_GROUND
+
+VO_MAX_HEADING_MISMATCH_DEG: float = 90.0
+VO_LOW_ALT_HEADING_MISMATCH_DEG: float = 60.0
+VO_SPEED_FLOOR_MIN_EXPECTED_M: float = 0.0005
+VO_RANSAC_SEED: int = 42
+VO_SCALE_ZOOM_THRESHOLD: float = 0.012
+VO_SCALE_TRANSLATION_DAMP: float = 0.15
+VO_SPEED_FLOOR_RATIO_GROUND: float = 0.40
+# Cruise: floor when flow under-reports; ceiling caps wide-FOV over-travel.
+VO_SPEED_FLOOR_RATIO_CRUISE: float = 0.90
+VO_SPEED_CEILING_RATIO_CRUISE: float = 1.05
+VO_SPEED_CLAMP_FACTOR_GROUND: float = 1.25
+VO_SPEED_CLAMP_FACTOR_CRUISE: float = 1.35
+VO_CRUISE_MIN_GS_MPS: float = 2.0
+# Climb: looming dominates; never substitute airspeed or speed-floor horizontal motion.
+VO_CLIMB_VERT_RATE_MPS: float = 1.0
+VO_CLIMB_CLAMP_FACTOR: float = 1.15
+VO_CLIMB_SPEED_FLOOR_RATIO: float = 0.0
+VO_AIRSPEED_CAP_MIN_GS_MPS: float = 0.5
 
 # ── Minimum Altitude for Map Matching ─────────────────────────────────────────
 # Below this altitude, camera GSD is too fine to match satellite tiles at Z18-Z20.
@@ -152,6 +171,7 @@ VO_SPEED_CLAMP_FACTOR: float = 1.25
 MIN_MATCHING_ALTITUDE_M: float = 20.0
 MIN_MATCH_ALT_M: float = 20.0          # alias — below this: VO only, no matching
 OPTIMAL_MATCH_ALT_M: float = 100.0     # above this: full pipeline GSD alignment
+VO_CRUISE_ALT_M: float = MIN_MATCHING_ALTITUDE_M
 
 # ── Adaptive Gate Constants ───────────────────────────────────────────────────
 # Velocity-proportional gate expansion: threshold = base + α · Δt · v_est
@@ -324,3 +344,46 @@ def validate_config(
 if __name__ == "__main__":
     ok = validate_config()
     sys.exit(0 if ok else 1)
+
+
+# ---------------------------------------------------------------------------
+# Runtime FOV / geometry (mutable during FOV sweep & benchmark runs)
+# ---------------------------------------------------------------------------
+
+import math as _math
+
+# AVerMedia PW313 @ 640×480 (4:3): horizontal FOV ≈ 65°
+RESOLUTION_W: int = 640
+RESOLUTION_H: int = 480
+PW313_FOV_HORIZONTAL_DEG: float = 65.0
+DEFAULT_CAMERA_FOV_DEG: float = PW313_FOV_HORIZONTAL_DEG
+
+current_fov: float = DEFAULT_CAMERA_FOV_DEG
+flight_test_bbox: Optional[BoundingBox] = None
+
+
+def horizontal_focal_length_px(
+    image_width_px: int,
+    fov_deg: Optional[float] = None,
+) -> float:
+    """Pinhole focal length in pixels for the given horizontal FOV."""
+    fov = fov_deg if fov_deg is not None else current_fov
+    half_rad = _math.radians(fov / 2.0)
+    return (image_width_px / 2.0) / _math.tan(half_rad)
+
+
+def ground_width_m(altitude_m: float, fov_deg: Optional[float] = None) -> float:
+    """Ground swath width (m) visible at AGL for the active horizontal FOV."""
+    fov = fov_deg if fov_deg is not None else current_fov
+    return 2.0 * altitude_m * _math.tan(_math.radians(fov / 2.0))
+
+
+def ground_gsd_m_per_px(
+    altitude_m: float,
+    image_width_px: int,
+    fov_deg: Optional[float] = None,
+) -> float:
+    """Metres per pixel at AGL (horizontal ground sampling distance)."""
+    if image_width_px <= 0:
+        return 0.0
+    return ground_width_m(altitude_m, fov_deg) / image_width_px

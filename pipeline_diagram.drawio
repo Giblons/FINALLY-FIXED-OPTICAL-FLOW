@@ -4,7 +4,7 @@
             <root>
                 <mxCell id="0"/>
                 <mxCell id="1" parent="0"/>
-                <mxCell id="title" value="🛰️ MOONFLYER 2026 — UAV GNSS-Denied Visual Navigation Pipeline" style="text;html=1;strokeColor=#3700CC;fillColor=#6a00ff;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=20;fontStyle=1;fontColor=#ffffff;" parent="1" vertex="1">
+                <mxCell id="title" value="MOONFLYER 2026 — UAV GNSS-Denied Visual Navigation Pipeline (updated Jun 2026)" style="text;html=1;strokeColor=#3700CC;fillColor=#6a00ff;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=18;fontStyle=1;fontColor=#ffffff;" parent="1" vertex="1">
                     <mxGeometry x="150" y="20" width="1600" height="40" as="geometry"/>
                 </mxCell>
 
@@ -12,13 +12,13 @@
                 <mxCell id="sec_data" value="① DATABASE PREPARATION (Offline)" style="text;html=1;fontStyle=1;fontSize=15;fontColor=#6c3483;" parent="1" vertex="1">
                     <mxGeometry x="40" y="80" width="400" height="30" as="geometry"/>
                 </mxCell>
-                <mxCell id="mbtiles_src" value="📦 Satellite MBTiles&#10;Sources: ESRI, Google, etc.&#10;Format: .mbtiles (SQLite+PNG)&#10;Zoom level 18" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;fontColor=#333333;" parent="1" vertex="1">
+                <mxCell id="mbtiles_src" value="📦 Satellite MBTiles&#10;Sources: Google (Chiayi area)&#10;Format: .mbtiles (SQLite+PNG)&#10;Zoom level 18" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;fontColor=#333333;" parent="1" vertex="1">
                     <mxGeometry x="40" y="120" width="220" height="80" as="geometry"/>
                 </mxCell>
                 <mxCell id="osm_src" value="📦 OpenStreetMap Vectors&#10;Roads, Buildings, Water&#10;Semantic classification" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;fontColor=#333333;" parent="1" vertex="1">
                     <mxGeometry x="40" y="220" width="220" height="70" as="geometry"/>
                 </mxCell>
-                <mxCell id="mbtiles_to_mbtiles_store" value="🔄 map_database/mbtiles_store.py&#10;Optimized SQLite Reader&#10;WAL mode, mmap, index tuning&#10;Applied Y-flip internally" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;fontColor=#333333;" parent="1" vertex="1">
+                <mxCell id="mbtiles_to_mbtiles_store" value="🔄 map_database/mbtiles_store.py&#10;TMS Coordinate Inversion: [INTEGRATED]&#10;Y_TMS = (1 &amp;lt;&amp;lt; Z) - 1 - Y_XYZ&#10;Prevents hemisphere inversion" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;fontColor=#333333;" parent="1" vertex="1">
                     <mxGeometry x="310" y="120" width="220" height="80" as="geometry"/>
                 </mxCell>
                 <mxCell id="osm_render" value="🔄 build_osm_semantic.py&#10;OSM → Colour-coded masks&#10;RED=Buildings GREY=Roads&#10;GREEN=Farm BLUE=Water" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;fontColor=#333333;" parent="1" vertex="1">
@@ -49,11 +49,11 @@
                 </mxCell>
 
                 <!-- Camera Input -->
-                <mxCell id="camera" value="📹 Downward Camera&#10;1280×720 MIPI CSI&#10;FOV: 104° | Nadir" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=13;fontStyle=1;fontColor=#333333;" parent="1" vertex="1">
-                    <mxGeometry x="750" y="380" width="200" height="60" as="geometry"/>
+                <mxCell id="camera" value="📹 Downward Camera&#10;Dynamic IMU-Stabilized Crop [PROPOSED]&#10;Fallback Central Crop [PROPOSED]&#10;Universal Grayscale Ingest [INTEGRATED]" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;fontStyle=1;fontColor=#333333;" parent="1" vertex="1">
+                    <mxGeometry x="750" y="380" width="200" height="70" as="geometry"/>
                 </mxCell>
-                <mxCell id="frame_input" value="🖼️ Live Frame&#10;(AsyncVideoStreamer)&#10;Queue(maxsize=1) — 0.0% drop rate" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;fontColor=#333333;" parent="1" vertex="1">
-                    <mxGeometry x="750" y="470" width="200" height="60" as="geometry"/>
+                <mxCell id="frame_input" value="Frame Source [INTEGRATED]&#10;VIDEO: SequentialVideoReader (every frame)&#10;CAMERA: AsyncVideoStreamer realtime=True&#10;Queue(maxsize=1) drops stale frames" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;fontColor=#333333;" parent="1" vertex="1">
+                    <mxGeometry x="720" y="470" width="260" height="70" as="geometry"/>
                 </mxCell>
                 <mxCell id="e_cam" style="edgeStyle=orthogonalEdgeStyle;" parent="1" source="camera" target="frame_input" edge="1">
                     <mxGeometry relative="1" as="geometry"/>
@@ -63,13 +63,13 @@
                 <mxCell id="hf_title" value="⚡ HIGH-FREQUENCY PIPELINE (~30 Hz)&#10;Lucas-Kanade Optical Flow" style="text;html=1;fontStyle=1;fontSize=13;fontColor=#c0392b;align=center;" parent="1" vertex="1">
                     <mxGeometry x="100" y="560" width="380" height="35" as="geometry"/>
                 </mxCell>
-                <mxCell id="lk_flow" value="🔄 LK Optical Flow&#10;visual_odometry.py&#10;CUDA SparsePyrLK + Looming Comp: subtract dZ/dt radial vectors&#10;Signed NED: ±dNorth, ±dEast&#10;Pixel displacement (dx, dy)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=11;fontColor=#333333;" parent="1" vertex="1">
+                <mxCell id="lk_flow" value="🔄 Optical Flow dead-reckoning&#10;LK Translation Flow [INTEGRATED]&#10;Looming Comp dZ/dt [INTEGRATED]&#10;SE2 Planar Flow / cv2.estimateAffinePartial2D() [PROPOSED]" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=11;fontColor=#333333;" parent="1" vertex="1">
                     <mxGeometry x="130" y="610" width="320" height="75" as="geometry"/>
                 </mxCell>
-                <mxCell id="cam_model" value="📐 CameraTransform 3D Model&#10;camera_model.py (UAVCameraModel)&#10;K rescaled: sx = frame_w / calib_w&#10;Timestamp: SRT hardware ms&#10;pixel_to_gps() raycasting" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;fontColor=#333333;" parent="1" vertex="1">
+                <mxCell id="cam_model" value="📐 CameraTransform 3D Model&#10;camera_model.py [INTEGRATED]&#10;K rescaled: sx = frame_w / calib_w&#10;Timestamp: SRT hardware ms&#10;pixel_to_gps() raycasting" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;fontColor=#333333;" parent="1" vertex="1">
                     <mxGeometry x="130" y="710" width="320" height="75" as="geometry"/>
                 </mxCell>
-                <mxCell id="depth_est" value="🔬 Depth Anything V2&#10;depth_estimator.py&#10;Monocular depth → scale recovery&#10;metres-per-pixel (every 5 frames)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;fontColor=#333333;" parent="1" vertex="1">
+                <mxCell id="depth_est" value="🔬 Depth Anything V2 [INTEGRATED]&#10;depth_estimator.py&#10;Monocular depth → scale recovery&#10;metres-per-pixel (every 5 frames)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;fontColor=#333333;" parent="1" vertex="1">
                     <mxGeometry x="130" y="810" width="320" height="70" as="geometry"/>
                 </mxCell>
                 <mxCell id="vo_output" value="📍 Dead-Reckoned Position&#10;Δlat, Δlon per frame&#10;50m jump detection gate" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=11;fontColor=#333333;fontStyle=1;" parent="1" vertex="1">
@@ -92,13 +92,13 @@
                 <mxCell id="lf_title" value="🎯 LOW-FREQUENCY PIPELINE (~2-5 Hz)&#10;SuperPoint + LightGlue Absolute Matching" style="text;html=1;fontStyle=1;fontSize=13;fontColor=#1a5276;align=center;" parent="1" vertex="1">
                     <mxGeometry x="560" y="560" width="450" height="35" as="geometry"/>
                 </mxCell>
-                <mxCell id="preprocess" value="🔧 Preprocessor&#10;CLAHE contrast + conservative HSV mask&#10;Scale query to tile GSD&#10;(altitude-aware resize)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;fontColor=#333333;" parent="1" vertex="1">
+                <mxCell id="preprocess" value="🔧 Preprocessor [INTEGRATED]&#10;CLAHE contrast + HSV mask&#10;Scale query to tile GSD&#10;(altitude-aware resize)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;fontColor=#333333;" parent="1" vertex="1">
                     <mxGeometry x="580" y="610" width="280" height="75" as="geometry"/>
                 </mxCell>
                 <mxCell id="rotation" value="🔄 4-Way Rotation Check&#10;rotation_search: 0° 90° 180° 270°&#10;Heading discovery (no compass)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;fontColor=#333333;" parent="1" vertex="1">
                     <mxGeometry x="580" y="710" width="280" height="65" as="geometry"/>
                 </mxCell>
-                <mxCell id="superpoint" value="🧠 SuperPoint + LightGlue&#10;superpoint_matcher.py&#10;Learned keypoints + learned matching&#10;GPU-accelerated (CUDA/CPU fallback)&#10;Heading sign fix: (heading - rot) % 360" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;fontColor=#333333;fontStyle=1;" parent="1" vertex="1">
+                <mxCell id="superpoint" value="🧠 SuperPoint + LightGlue [INTEGRATED]&#10;Learned keypoints + learned matching&#10;Yaw Alignment Pre-rotation [PROPOSED]&#10;Saves 75% GPU resource vs 4-way search" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;fontColor=#333333;fontStyle=1;" parent="1" vertex="1">
                     <mxGeometry x="580" y="800" width="280" height="90" as="geometry"/>
                 </mxCell>
                 <mxCell id="e_frame_pre" style="edgeStyle=orthogonalEdgeStyle;" parent="1" source="frame_input" target="preprocess" edge="1">
@@ -115,16 +115,16 @@
                  <mxCell id="ts_title" value="🗺️ TILE SEARCH ENGINE" style="text;html=1;fontStyle=1;fontSize=13;fontColor=#7d6608;align=center;" parent="1" vertex="1">
                      <mxGeometry x="1050" y="560" width="300" height="30" as="geometry"/>
                  </mxCell>
-                 <mxCell id="multi_db" value="🔍 MultiDatabaseSearch&#10;multi_db_search.py&#10;Expanding radius: 1→8 tiles&#10;Multi-source DB orchestration" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;fontColor=#333333;fontStyle=1;" parent="1" vertex="1">
+                 <mxCell id="multi_db" value="🔍 MultiDatabaseSearch [INTEGRATED]&#10;Chiayi Target BBox Alignment&#10;Bootstrap Mode 200m Gate [PROPOSED]&#10;Standard fixed seed-gate tracking" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;fontColor=#333333;fontStyle=1;" parent="1" vertex="1">
                      <mxGeometry x="1050" y="610" width="280" height="75" as="geometry"/>
                  </mxCell>
-                 <mxCell id="spiral" value="🌀 Spiral Tile Search&#10;spiral_search.py&#10;Concentric ring recovery&#10;Up to 48 individual tiles" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;fontColor=#333333;" parent="1" vertex="1">
+                 <mxCell id="spiral" value="🌀 Spiral Tile Search [INTEGRATED]&#10;spiral_search.py&#10;Concentric ring recovery&#10;Up to 48 individual tiles" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;fontColor=#333333;" parent="1" vertex="1">
                      <mxGeometry x="1050" y="710" width="280" height="70" as="geometry"/>
                  </mxCell>
-                 <mxCell id="conf_gate" value="🚦 Adaptive Gate&#10;multi_db_search.py&#10;threshold = base + α·Δt·v_est&#10;Opens fully in NAV: RECOVERY (inlier floor only)&#10;BBOX + Motion + Temporal filters" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;fontColor=#333333;" parent="1" vertex="1">
+                 <mxCell id="conf_gate" value="🚦 Outlier &amp; Ambiguity Gate [INTEGRATED]&#10;BBOX + Motion + Temporal filters&#10;Ambiguity check: 2nd-best &amp;lt; 85% of primary" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;fontColor=#333333;" parent="1" vertex="1">
                      <mxGeometry x="1050" y="800" width="280" height="75" as="geometry"/>
                  </mxCell>
-                 <mxCell id="homography" value="📊 Homography Validation&#10;homography.py&#10;RANSAC (≥12 inliers)&#10;Convexity + scale + aspect checks&#10;Plane normal constraint: n[2] &gt; 0&#10;Heading sign fix: (est - rot + yaw) % 360" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;fontColor=#333333;" parent="1" vertex="1">
+                 <mxCell id="homography" value="📊 Homography Validation [INTEGRATED]&#10;homography.py (RANSAC consensus)&#10;Convexity + scale + aspect checks&#10;Plane normal constraint: n[2] &gt; 0" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;fontColor=#333333;" parent="1" vertex="1">
                      <mxGeometry x="1050" y="900" width="280" height="90" as="geometry"/>
                  </mxCell>
                  <mxCell id="e_mdb_spi" style="edgeStyle=orthogonalEdgeStyle;" parent="1" source="multi_db" target="spiral" edge="1">
@@ -147,18 +147,27 @@
                  <mxCell id="sec_fusion" value="━━━━━━━━━━━━━━━━━━━  ③ POSITION FUSION &amp; OUTPUT  ━━━━━━━━━━━━━━━━━━━" style="text;html=1;fontStyle=1;fontSize=14;fontColor=#ffffff;align=center;fillColor=#27ae60;strokeColor=#1e8449;" parent="1" vertex="1">
                      <mxGeometry x="150" y="1010" width="1600" height="30" as="geometry"/>
                  </mxCell>
-                 <mxCell id="fusion" value="🔀 Position Fusion (main.py)&#10;• MAP LOCK (conf ≥ 0.38) → Latency-compensated reset of VO anchor &amp; Direct Kalman Position Synchronization (kf.x[0]/[1])&#10;• VO FALLBACK (conf &lt; 0.38) → Dead-reckoning via constant-acceleration filter&#10;• ALTITUDE GATE → Disables map matching completely below 30m AGL&#10;• TELEMETRY PRIORITIZATION → Preserves telemetry altitude, ignores noisy homography alt" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;fontStyle=1;fontColor=#333333;" parent="1" vertex="1">
-                     <mxGeometry x="430" y="1060" width="500" height="100" as="geometry"/>
+                 <mxCell id="bg_matcher" value="Background Matcher Process [INTEGRATED]&#10;Sequential Matching Pipeline (ORB → SP)&#10;ThreadPoolExecutor Parallel Matching [PROPOSED]&#10;Weighted ensemble voting [PROPOSED]" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e8daef;strokeColor=#8e44ad;fontSize=11;fontColor=#333333;fontStyle=1;" parent="1" vertex="1">
+                     <mxGeometry x="900" y="610" width="280" height="75" as="geometry"/>
                  </mxCell>
-                <mxCell id="e_vo_fus" style="edgeStyle=orthogonalEdgeStyle;" parent="1" source="vo_output" target="fusion" edge="1">
-                    <mxGeometry relative="1" as="geometry"/>
-                </mxCell>
-                <mxCell id="e_fusion_reset_vo" value="MAP_LOCK → Reset VO anchor + Kalman drift" style="edgeStyle=orthogonalEdgeStyle;dashed=1;entryX=0.5;entryY=0;exitX=0.5;exitY=0;text;html=1;fontSize=10;fontColor=#006600;endArrow=classic;" parent="1" source="fusion" target="lk_flow" edge="1">
-                    <mxGeometry relative="1" as="geometry"/>
-                </mxCell>
-                <mxCell id="e_hom_fus" style="edgeStyle=orthogonalEdgeStyle;" parent="1" source="homography" target="fusion" edge="1">
-                    <mxGeometry relative="1" as="geometry"/>
-                </mxCell>
+                 <mxCell id="e_frame_bg" style="edgeStyle=orthogonalEdgeStyle;dashed=1;" parent="1" source="frame_input" target="bg_matcher" edge="1">
+                     <mxGeometry relative="1" as="geometry"/>
+                 </mxCell>
+                 <mxCell id="e_bg_hom" style="edgeStyle=orthogonalEdgeStyle;dashed=1;" parent="1" source="bg_matcher" target="homography" edge="1">
+                     <mxGeometry relative="1" as="geometry"/>
+                 </mxCell>
+                 <mxCell id="fusion" value="Position Fusion (main.py) [INTEGRATED]&#10;NAV: BOOT / MAP_LOCK / DR (3 states)&#10;MAP_LOCK: conf &gt;= 0.35, inliers &gt;= 12 → VO re-anchor + Kalman sync&#10;MAVLink ARMED loop guard / MAV_MODE check [PROPOSED]&#10;ALT GATE: map matching off below 20m AGL (--match-alt-min)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;fontStyle=1;fontColor=#333333;" parent="1" vertex="1">
+                     <mxGeometry x="400" y="1060" width="560" height="110" as="geometry"/>
+                 </mxCell>
+                 <mxCell id="e_vo_fus" style="edgeStyle=orthogonalEdgeStyle;" parent="1" source="vo_output" target="fusion" edge="1">
+                     <mxGeometry relative="1" as="geometry"/>
+                 </mxCell>
+                 <mxCell id="e_fusion_reset_vo" value="MAP_LOCK → Reset VO anchor + Kalman drift" style="edgeStyle=orthogonalEdgeStyle;dashed=1;entryX=0.5;entryY=0;exitX=0.5;exitY=0;text;html=1;fontSize=10;fontColor=#006600;endArrow=classic;" parent="1" source="fusion" target="lk_flow" edge="1">
+                     <mxGeometry relative="1" as="geometry"/>
+                 </mxCell>
+                 <mxCell id="e_hom_fus" style="edgeStyle=orthogonalEdgeStyle;" parent="1" source="homography" target="fusion" edge="1">
+                     <mxGeometry relative="1" as="geometry"/>
+                 </mxCell>
 
                 <!-- Target Detection -->
                 <mxCell id="target_det" value="🎯 Target Detection&#10;HSV Red Square + White X&#10;Green bbox fallback&#10;→ CameraTransform pixel_to_gps()" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;fontColor=#333333;" parent="1" vertex="1">
@@ -169,16 +178,16 @@
                 </mxCell>
 
                 <!-- Outputs -->
-                <mxCell id="nmea" value="📡 NMEA Output&#10;$GPGGA + $GPRMC&#10;→ UART /dev/ttyS0&#10;→ Pixhawk GPS input&#10;115200 baud" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#1a237e;strokeColor=#90caf9;fontColor=#ffffff;fontSize=12;fontStyle=1;" parent="1" vertex="1">
+                <mxCell id="nmea" value="📡 NMEA Output [INTEGRATED]&#10;$GPGGA + $GPRMC&#10;→ UART /dev/ttyS0&#10;→ Pixhawk GPS input&#10;115200 baud" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#1a237e;strokeColor=#90caf9;fontColor=#ffffff;fontSize=12;fontStyle=1;" parent="1" vertex="1">
                     <mxGeometry x="250" y="1190" width="200" height="95" as="geometry"/>
                 </mxCell>
-                <mxCell id="udp_telem" value="📶 UDP Telemetry&#10;Binary 0x7E packet&#10;Target lat/lon → TWD97&#10;→ Ground Station" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#1a237e;strokeColor=#90caf9;fontColor=#ffffff;fontSize=12;fontStyle=1;" parent="1" vertex="1">
+                <mxCell id="udp_telem" value="UDP JSON Telemetry [INTEGRATED]&#10;UdpTelemetryBroadcaster&#10;--udp-ip / --udp-port (13131)&#10;--no-udp to disable" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#1a237e;strokeColor=#90caf9;fontColor=#ffffff;fontSize=11;fontStyle=1;" parent="1" vertex="1">
                     <mxGeometry x="510" y="1190" width="200" height="95" as="geometry"/>
                 </mxCell>
-                <mxCell id="hud" value="🖥️ HUD Display&#10;Split-screen visualization&#10;Map Lock / VO / Searching&#10;Telemetry overlay + Google Maps" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#1a237e;strokeColor=#90caf9;fontColor=#ffffff;fontSize=12;fontStyle=1;" parent="1" vertex="1">
+                <mxCell id="hud" value="🖥️ HUD Display [INTEGRATED]&#10;Split-screen visualization&#10;Map Lock / VO / Searching&#10;Telemetry overlay + Google Maps" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#1a237e;strokeColor=#90caf9;fontColor=#ffffff;fontSize=12;fontStyle=1;" parent="1" vertex="1">
                     <mxGeometry x="770" y="1190" width="200" height="95" as="geometry"/>
                 </mxCell>
-                <mxCell id="csv_log" value="📝 Flight Log CSV&#10;Per-frame lat/lon/conf&#10;Tile info + error metrics" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#1a237e;strokeColor=#90caf9;fontColor=#ffffff;fontSize=12;fontStyle=1;" parent="1" vertex="1">
+                <mxCell id="csv_log" value="📝 Flight Log CSV [INTEGRATED]&#10;Per-frame lat/lon/conf&#10;Tile info + error metrics" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#1a237e;strokeColor=#90caf9;fontColor=#ffffff;fontSize=12;fontStyle=1;" parent="1" vertex="1">
                     <mxGeometry x="1030" y="1190" width="200" height="95" as="geometry"/>
                 </mxCell>
                 <mxCell id="e_fus_nmea" style="edgeStyle=orthogonalEdgeStyle;" parent="1" source="fusion" target="nmea" edge="1">
@@ -242,6 +251,35 @@
                 </mxCell>
                 <mxCell id="l8t" value="- - →  Weight/data load&#10;———  Data flow" style="text;html=1;fontSize=11;fontColor=#18141D;" parent="1" vertex="1">
                     <mxGeometry x="1415" y="610" width="330" height="40" as="geometry"/>
+                </mxCell>
+
+                <!-- ===== SECTION 4: NAV STATE + CLI ===== -->
+                <mxCell id="sec_nav" value="④ NAVIGATION STATES + HOW TO RUN" style="text;html=1;fontStyle=1;fontSize=14;fontColor=#ffffff;align=center;fillColor=#7d3c98;strokeColor=#5b2c6f;" parent="1" vertex="1">
+                    <mxGeometry x="150" y="1320" width="1600" height="30" as="geometry"/>
+                </mxCell>
+                <mxCell id="nav_boot" value="NAV: BOOT&#10;Startup / waiting" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d6eaf8;strokeColor=#2980b9;fontSize=11;" parent="1" vertex="1">
+                    <mxGeometry x="200" y="1370" width="160" height="55" as="geometry"/>
+                </mxCell>
+                <mxCell id="nav_dr" value="NAV: DR&#10;LK optical flow&#10;(cyan HUD)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5f5e3;strokeColor=#27ae60;fontSize=11;" parent="1" vertex="1">
+                    <mxGeometry x="420" y="1370" width="160" height="55" as="geometry"/>
+                </mxCell>
+                <mxCell id="nav_lock" value="NAV: MAP_LOCK&#10;SuperPoint fix&#10;(green HUD)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#abebc6;strokeColor=#1e8449;fontSize=11;fontStyle=1;" parent="1" vertex="1">
+                    <mxGeometry x="640" y="1370" width="160" height="55" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_nav1" style="edgeStyle=orthogonalEdgeStyle;" parent="1" source="nav_boot" target="nav_dr" edge="1">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_nav2" style="edgeStyle=orthogonalEdgeStyle;" parent="1" source="nav_dr" target="nav_lock" edge="1">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_nav3" value="lost &gt; 90 frames" style="edgeStyle=orthogonalEdgeStyle;dashed=1;" parent="1" source="nav_lock" target="nav_dr" edge="1">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="cli_box" value="python main.py --source VIDEO --srt TELEM.srt --db map.mbtiles --export-html&#10;python main.py --source 0 --db map.mbtiles --serial /dev/ttyUSB0 --seed-lat LAT --seed-lon LON&#10;&#10;See SYSTEM_QUICK_MANUAL.md for all CLI flags (main.py, tools/, database_builder/)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f9ebea;strokeColor=#c0392b;fontSize=11;fontFamily=Courier New;align=left;spacingLeft=8;fontColor=#333333;" parent="1" vertex="1">
+                    <mxGeometry x="880" y="1360" width="620" height="80" as="geometry"/>
+                </mxCell>
+                <mxCell id="err_progression" value="ERROR PROGRESSION &amp; ACCURACY IMPROVEMENTS&#10;&#10;Phase 1: High Initial Error (&gt; 5 km)&#10;Max Error: ~7.5 km (flight_20260616_142250.html)&#10;Cause: Unbounded drift in Visual Odometry without map locking.&#10;&#10;Phase 2: Moderate Error (~1-2 km)&#10;Max Error: ~1.9 km (chiayi_test_run_fixed.html)&#10;Cause: Infrequent map locks due to strict thresholding caused drift.&#10;&#10;Phase 3: High Precision (&lt; 50 m)&#10;Max Error: ~23.07 m (flight_20260624_090900.html)&#10;Cause: Multi-scale search, robust RANSAC, Kalman filtering anchored the VO track." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e8f8f5;strokeColor=#117a65;fontSize=12;align=left;spacingLeft=10;fontColor=#333333;" parent="1" vertex="1">
+                    <mxGeometry x="880" y="1460" width="620" height="180" as="geometry"/>
                 </mxCell>
             </root>
         </mxGraphModel>

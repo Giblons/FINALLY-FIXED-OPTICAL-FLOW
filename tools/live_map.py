@@ -91,10 +91,50 @@ def _add_tile_layers(m):
     folium.LayerControl().add_to(m)
 
 
-def _make_frame_popup(frame_id, lat, lon, conf, strategy="", heading=0.0, alt=0.0, loop_ms=0.0):
+def _parse_optional_float(value: str) -> Optional[float]:
+    """Parse a CSV field to float; return None if empty or invalid."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        v = float(text)
+    except ValueError:
+        return None
+    if math.isnan(v):
+        return None
+    return v
+
+
+def _error_to_color(error_m: float) -> tuple[str, int]:
+    """Return (color_hex, marker_radius) based on position error vs ground truth."""
+    if error_m < 10.0:
+        return "#00cc44", 5
+    if error_m < 30.0:
+        return "#ffaa00", 4
+    if error_m < 100.0:
+        return "#ff6633", 4
+    return "#ff2222", 5
+
+
+def _make_frame_popup(
+    frame_id,
+    lat,
+    lon,
+    conf,
+    strategy="",
+    heading=0.0,
+    alt=0.0,
+    loop_ms=0.0,
+    *,
+    error_m: Optional[float] = None,
+    gt_lat: Optional[float] = None,
+    gt_lon: Optional[float] = None,
+):
     """Build a rich HTML popup string with Google Maps link for a single frame."""
     gmaps_url = f"https://www.google.com/maps?q={lat:.7f},{lon:.7f}"
-    
+
     # Color the confidence badge
     if conf >= 0.45:
         conf_color = "#00ff44"
@@ -105,18 +145,30 @@ def _make_frame_popup(frame_id, lat, lon, conf, strategy="", heading=0.0, alt=0.
     else:
         conf_color = "#ff4444"
         strat_label = "VO FALLBACK 🔴"
-    
+
     if strategy:
         strat_label = strategy
+
+    if error_m is not None:
+        err_color, _ = _error_to_color(error_m)
+        err_line = (
+            f'<div><b>ERR:</b> <span style="color:{err_color}; font-weight:700;">'
+            f"{error_m:.2f} m</span></div>\n"
+        )
+    else:
+        err_line = ""
 
     html = f"""
     <div style="font-family:'Segoe UI',Arial,sans-serif; font-size:12px; min-width:180px;">
         <div style="font-size:14px; font-weight:700; margin-bottom:4px; color:#333;">
             Frame {frame_id}
         </div>
-        <div><b>Lat:</b> {lat:.7f}</div>
-        <div><b>Lon:</b> {lon:.7f}</div>
-        <div><b>Conf:</b> <span style="color:{conf_color}; font-weight:700;">{conf:.3f}</span></div>
+        <div><b>Est:</b> {lat:.7f}, {lon:.7f}</div>
+    """
+    if gt_lat is not None and gt_lon is not None:
+        html += f"    <div><b>GT:</b> {gt_lat:.7f}, {gt_lon:.7f}</div>\n"
+    html += err_line
+    html += f"""        <div><b>Conf:</b> <span style="color:{conf_color}; font-weight:700;">{conf:.3f}</span></div>
         <div><b>Strategy:</b> {strat_label}</div>
     """
     if heading != 0.0:
@@ -125,7 +177,7 @@ def _make_frame_popup(frame_id, lat, lon, conf, strategy="", heading=0.0, alt=0.
         html += f"    <div><b>Alt:</b> {alt:.1f}m</div>\n"
     if loop_ms != 0.0:
         html += f"    <div><b>Loop:</b> {loop_ms:.1f}ms</div>\n"
-    
+
     html += f"""
         <div style="margin-top:6px;">
             <a href="{gmaps_url}" target="_blank"
@@ -138,6 +190,13 @@ def _make_frame_popup(frame_id, lat, lon, conf, strategy="", heading=0.0, alt=0.
     return html
 
 
+def _frame_tooltip(frame_id, conf: float, error_m: Optional[float] = None) -> str:
+    """Short hover label for a map marker."""
+    if error_m is not None:
+        return f"Frame {frame_id} | ERR: {error_m:.1f}m | Conf: {conf:.3f}"
+    return f"Frame {frame_id} | Conf: {conf:.3f}"
+
+
 def _conf_to_color(conf, strategy=""):
     """Return (color_hex, marker_radius) based on confidence/strategy."""
     if strategy == "absolute_lock" or conf >= 0.45:
@@ -146,6 +205,18 @@ def _conf_to_color(conf, strategy=""):
         return "#ffaa00", 4
     else:
         return "#ff4444", 3
+
+
+def _frame_display_color(
+    conf: float,
+    *,
+    error_m: Optional[float] = None,
+    strategy: str = "",
+) -> tuple[str, int]:
+    """Prefer error-based coloring when ground truth is available."""
+    if error_m is not None:
+        return _error_to_color(error_m)
+    return _conf_to_color(conf, strategy)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -409,13 +480,25 @@ def generate_postflight_map(csv_path: str,
             conf = float(conf_str or "0.0")
             frame_id = row.get("frame_id", row.get("frame_index", str(idx)))
             loop_ms = float(row.get("loop_ms", "0.0") or "0.0")
-            
+            error_m = _parse_optional_float(row.get("error_m", ""))
+            gt_lat = _parse_optional_float(row.get("gt_lat", ""))
+            gt_lon = _parse_optional_float(row.get("gt_lon", ""))
+            gt_alt = _parse_optional_float(row.get("gt_alt", ""))
+            gt_heading = _parse_optional_float(row.get("gt_heading", ""))
+            nav_state = row.get("nav_state", "").strip()
+
             positions.append({
                 "lat": lat,
                 "lon": lon,
                 "frame_id": frame_id,
                 "confidence": conf,
                 "loop_ms": loop_ms,
+                "error_m": error_m,
+                "gt_lat": gt_lat,
+                "gt_lon": gt_lon,
+                "gt_alt": gt_alt,
+                "gt_heading": gt_heading,
+                "nav_state": nav_state,
             })
 
     if not positions:
@@ -438,31 +521,52 @@ def generate_postflight_map(csv_path: str,
     )
     _add_tile_layers(m)
 
-    # ── Flight path (color-coded segments grouped for performance) ──
+    errors = [p["error_m"] for p in positions if p["error_m"] is not None]
+    has_gt = len(errors) > 0
+    gt_points = [
+        (p["gt_lat"], p["gt_lon"])
+        for p in positions
+        if p["gt_lat"] is not None and p["gt_lon"] is not None
+    ]
+
+    if len(gt_points) > 1:
+        folium.PolyLine(
+            gt_points,
+            color="#00ccff",
+            weight=3,
+            opacity=0.75,
+            dash_array="6, 8",
+            tooltip="Ground truth (SRT)",
+        ).add_to(m)
+
+    # ── Estimated flight path (color-coded by ERR or confidence) ──
     if len(positions) > 1:
         current_path = [(positions[0]["lat"], positions[0]["lon"])]
-        current_conf = positions[1]["confidence"]
-        current_color, _ = _conf_to_color(current_conf)
-        current_weight = 4 if current_conf >= 0.45 else (3 if current_conf >= 0.2 else 2)
+        p1 = positions[1]
+        current_color, _ = _frame_display_color(
+            p1["confidence"], error_m=p1["error_m"],
+        )
+        current_weight = 4 if (p1["error_m"] or 0) < 10 or p1["confidence"] >= 0.45 else (
+            3 if (p1["error_m"] or 999) < 30 or p1["confidence"] >= 0.2 else 2
+        )
 
         for i in range(1, len(positions)):
             p = positions[i]
-            conf = p["confidence"]
-            color, _ = _conf_to_color(conf)
-            weight = 4 if conf >= 0.45 else (3 if conf >= 0.2 else 2)
+            color, _ = _frame_display_color(p["confidence"], error_m=p["error_m"])
+            weight = 4 if (p["error_m"] or 0) < 10 or p["confidence"] >= 0.45 else (
+                3 if (p["error_m"] or 999) < 30 or p["confidence"] >= 0.2 else 2
+            )
 
             current_path.append((p["lat"], p["lon"]))
 
-            # If properties change or we are at the end, draw the accumulated segment
             if color != current_color or weight != current_weight or i == len(positions) - 1:
                 folium.PolyLine(
                     current_path,
                     color=current_color,
-                    weight=weight,
+                    weight=current_weight,
                     opacity=0.8,
                 ).add_to(m)
-                
-                 # Start new path starting from the last point to prevent gaps
+
                 current_path = [(p["lat"], p["lon"])]
                 current_color = color
                 current_weight = weight
@@ -492,10 +596,15 @@ def generate_postflight_map(csv_path: str,
             continue
             
         conf = p["confidence"]
-        color, radius = _conf_to_color(conf)
+        color, radius = _frame_display_color(conf, error_m=p["error_m"])
         popup_html = _make_frame_popup(
             p["frame_id"], p["lat"], p["lon"], conf,
             loop_ms=p["loop_ms"],
+            error_m=p["error_m"],
+            gt_lat=p["gt_lat"],
+            gt_lon=p["gt_lon"],
+            heading=p["gt_heading"] or 0.0,
+            alt=p["gt_alt"] or 0.0,
         )
 
         folium.CircleMarker(
@@ -505,8 +614,8 @@ def generate_postflight_map(csv_path: str,
             fill=True,
             fill_color=color,
             fill_opacity=0.85,
-            popup=folium.Popup(popup_html, max_width=250),
-            tooltip=f"Frame {p['frame_id']} | Conf: {conf:.3f}",
+            popup=folium.Popup(popup_html, max_width=280),
+            tooltip=_frame_tooltip(p["frame_id"], conf, p["error_m"]),
         ).add_to(m)
 
     # ── Start marker ──
@@ -514,9 +623,16 @@ def generate_postflight_map(csv_path: str,
     folium.Marker(
         [s["lat"], s["lon"]],
         popup=folium.Popup(
-            _make_frame_popup(s["frame_id"], s["lat"], s["lon"], s["confidence"],
-                              loop_ms=s["loop_ms"]),
-            max_width=250,
+            _make_frame_popup(
+                s["frame_id"], s["lat"], s["lon"], s["confidence"],
+                loop_ms=s["loop_ms"],
+                error_m=s["error_m"],
+                gt_lat=s["gt_lat"],
+                gt_lon=s["gt_lon"],
+                heading=s["gt_heading"] or 0.0,
+                alt=s["gt_alt"] or 0.0,
+            ),
+            max_width=280,
         ),
         tooltip="START",
     ).add_to(m)
@@ -526,9 +642,16 @@ def generate_postflight_map(csv_path: str,
     folium.Marker(
         [e["lat"], e["lon"]],
         popup=folium.Popup(
-            _make_frame_popup(e["frame_id"], e["lat"], e["lon"], e["confidence"],
-                              loop_ms=e["loop_ms"]),
-            max_width=250,
+            _make_frame_popup(
+                e["frame_id"], e["lat"], e["lon"], e["confidence"],
+                loop_ms=e["loop_ms"],
+                error_m=e["error_m"],
+                gt_lat=e["gt_lat"],
+                gt_lon=e["gt_lon"],
+                heading=e["gt_heading"] or 0.0,
+                alt=e["gt_alt"] or 0.0,
+            ),
+            max_width=280,
         ),
         tooltip="END",
         icon=folium.Icon(color="red", icon="stop", prefix="fa"),
@@ -548,6 +671,24 @@ def generate_postflight_map(csv_path: str,
     high_conf = sum(1 for p in positions if p["confidence"] >= 0.45)
     high_conf_pct = high_conf / len(positions) * 100
 
+    err_stats_html = ""
+    legend_err_html = ""
+    if has_gt:
+        mean_err = sum(errors) / len(errors)
+        max_err = max(errors)
+        final_err = errors[-1]
+        within_10 = sum(1 for e in errors if e < 10) / len(errors) * 100
+        err_stats_html = f"""
+        <div style="margin-top:8px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.15);">
+            <div>Mean ERR: <b>{mean_err:.2f} m</b></div>
+            <div>Max ERR: <b>{max_err:.2f} m</b></div>
+            <div>Final ERR: <b>{final_err:.2f} m</b></div>
+            <div>Within 10 m: <b>{within_10:.1f}%</b></div>
+        </div>"""
+        legend_err_html = """
+            🟢 ERR &lt;10 m &nbsp; 🟡 10–30 m &nbsp; 🟠 30–100 m &nbsp; 🔴 &gt;100 m<br>
+            <span style="color:#00ccff;">━━</span> Cyan dashed = ground truth (SRT)<br>"""
+
     info_html = f"""
     <div style="position:fixed; top:10px; left:60px; z-index:9999;
                 background:rgba(0,0,0,0.88); color:white;
@@ -555,7 +696,7 @@ def generate_postflight_map(csv_path: str,
                 font-family:'Segoe UI',Arial,sans-serif; font-size:13px;
                 box-shadow: 0 2px 16px rgba(0,0,0,0.5);
                 border: 1px solid rgba(255,255,255,0.12);
-                max-width: 320px;">
+                max-width: 340px;">
         <div style="font-size:16px; font-weight:700; margin-bottom:8px;">
             ✅ VGPS Post-Flight Analysis
         </div>
@@ -563,15 +704,17 @@ def generate_postflight_map(csv_path: str,
         <div>Flight Distance: <b>{total_dist:.0f} m</b></div>
         <div>Avg Confidence: <b>{avg_conf:.3f}</b></div>
         <div>Map Lock Rate: <b>{high_conf_pct:.1f}%</b> ({high_conf}/{len(positions)})</div>
+        {err_stats_html}
         <div style="margin-top:8px;">
             Start: <b>{s['lat']:.6f}°N, {s['lon']:.6f}°E</b><br>
             End: <b>{e['lat']:.6f}°N, {e['lon']:.6f}°E</b>
         </div>
         <div style="margin-top:8px; font-size:11px; color:#aaa;">
+            {legend_err_html}
             🟢 = Map Lock (&ge;0.45) &nbsp;
             🟡 = Weak Match (&ge;0.2) &nbsp;
             🔴 = VO Fallback<br>
-            💡 Zoom in to see every frame marker. Click any dot for details + GMaps link.
+            💡 Click any dot for ERR, GT coords, and GMaps link.
         </div>
     </div>
     """
